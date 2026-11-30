@@ -1,6 +1,6 @@
 ---
 capacidad: wsl-tmux-jump
-estado: borrador
+estado: aprobada
 modo: prospectivo
 rutas:
   - ccl
@@ -10,16 +10,17 @@ rutas:
   - README.md
   - README.es.md
   - TODO.md
-ultima_verificacion_commit: c44f1ce
-ultima_verificacion_fecha: 2026-11-26
+ultima_verificacion_commit: 89678dc
+ultima_verificacion_fecha: 2026-11-30
 ---
 
 # 006 · `ccl` en WSL, saltando por tmux
 
-> **Borrador.** Lo lleva Jhonatan Ibarra (`jhondil`), que trabaja en Windows con WSL. Lo de
-> *Estado actual* está verificado en un contenedor Ubuntu 24.04 (tmux 3.4, Python 3.12) con el
-> `ccl` de `c44f1ce`. **En un WSL de verdad no se ha probado nada todavía**: esa es la primera
-> tanda de trabajo (ver *Plan de pruebas*).
+> **Aprobada el 2026-11-30**: el dueño del repo cerró las decisiones (ver *Decisiones*). Lo lleva
+> Jhonatan Ibarra (`jhondil`), que trabaja en Windows con WSL. Lo de *Estado actual* está
+> verificado en un contenedor Ubuntu 24.04 (tmux 3.4, Python 3.12) con el `ccl` de `c44f1ce`, que
+> no cambió hasta `89678dc`. **En un WSL de verdad no se ha probado nada todavía**: esa es la
+> primera tanda de trabajo (ver *Plan de pruebas*).
 
 ## Qué se pide
 
@@ -53,7 +54,11 @@ Lo que **no** se pudo verificar en el contenedor y queda para WSL: si `claude ag
 existe y devuelve los mismos campos en el Claude Code de Linux, y qué teclas y eventos de ratón
 deja pasar Windows Terminal.
 
-## Diseño propuesto
+## Diseño
+
+Todo lo nuevo se activa cuando **no existe `osascript`** (`shutil.which`), igual que tmux y
+Hammerspoon se detectan por si están. No se mira `sys.platform`. En Mac no cambia nada
+(decisión 1).
 
 1. **`TTY_RE` acepta `pts/N`**: `(?:/dev/)?(?:tty[a-z]*\d+|pts/\d+)`. Con eso el mapa de tmux sale
    bien. Verificado en el contenedor: `{'pts/0': ('s1:0.0', 's1', ''), …}`. Ojo, que `TTY_RE`
@@ -61,19 +66,36 @@ deja pasar Windows Terminal.
    `text item delimiters` de `CLAUDE.md` depende de que una cadena pegada
    (`/dev/ttys035/dev/ttys036`) **no** case. Hace falta un test que lo siga fijando con la regex
    nueva.
-2. **Salto con cliente enganchado y sin ventana conocida**: después de `select-window` y
-   `select-pane`, un `tmux switch-client -c /dev/<cliente> -t <sesion>`, y listo. No lleva
-   comprobación de plataforma: es lo que corresponde siempre que tmux tenga cliente y no sepamos
-   en qué ventana vive.
-3. **Sesión de tmux sin cliente (detached) y `ccl` corriendo dentro de tmux (`$TMUX`)**:
-   `switch-client -t <sesion>` sobre el cliente actual, en vez de abrir una pestaña nueva.
-4. **Sin `osascript`, un mensaje que diga qué hacer** (`tmux attach -t <sesion>`), no el
-   `Errno 2`.
-5. **`install.sh`** deja pasar Linux con un aviso: en Linux el salto solo funciona dentro de tmux.
-6. **Textos**: los que dicen iTerm necesitan una variante neutra o una de tmux. Se añaden a la
-   vez en inglés y en español (skill `i18n-y-demo`).
-7. **Documentación**: «Limitations» y «What's missing» en los dos README a la vez, y la sección
+2. **Saltar a una sesión de tmux que tiene cliente enganchado**: después de `select-window` y
+   `select-pane`, `tmux switch-client -c /dev/<cliente> -t <sesion>`.
+   - Si `ccl` corre dentro de tmux y ese cliente es el suyo, el salto se ve en el momento. **Es
+     el modo de uso recomendado en WSL**, y el README lo dice.
+   - Si el cliente está en otra pestaña de Windows Terminal, la sesión cambia en esa pestaña,
+     pero Windows Terminal no salta a ella. `ccl` dice en qué sesión de tmux está, para ir a mano.
+3. **Saltar a una sesión de tmux sin cliente (detached)**:
+   - Con `ccl` dentro de tmux (`$TMUX`): `switch-client -t <sesion>` sobre el cliente actual.
+     Nunca `tmux attach` desde dentro de tmux, que anidaría una sesión dentro de otra.
+   - Con `ccl` fuera de tmux: un mensaje con `tmux attach -t <sesion>`, no el `Errno 2`.
+4. **Reanudar con `--recent` y `--saved`**: `pestaña_nueva()` gana una rama de tmux.
+   - Dentro de tmux: `tmux new-window -c <cwd>` y `send-keys -l` con la orden, más `Enter`. Es el
+     equivalente del `write text` de iTerm: al salir de Claude queda un shell, como en Mac. La
+     orden va como argumento de `tmux`, nunca interpolada en un comando de shell propio. Lleva
+     una ruta sacada del transcript, y se mantiene la capa de `shlex.quote` que ya tiene.
+   - Fuera de tmux: se imprime la orden para copiarla.
+5. **`--restore`**: no intenta nada. Dice que en este sistema no está soportado y remite a
+   `--recent`. `abrir_ventana_con_pestañas()` se queda solo para Mac.
+6. **`get_procesos()` ignora `?`**, igual que ya ignora `??`.
+7. **`install.sh`** deja pasar Linux con un aviso: en Linux el salto solo funciona dentro de tmux.
+8. **Textos**: el ⚠ se queda (decisión 2). Los avisos que hablan de iTerm (`aviso_sin_iterm`,
+   `no_esta_en_iterm`) tienen en Linux una variante que dice que la sesión está fuera de tmux y
+   que `ccl` solo salta a sesiones de tmux. `enganchada` («en una pestaña nueva») no aplica.
+   Hacen falta textos nuevos para el salto por `switch-client`, para la orden impresa y para
+   `--restore`. Todos se añaden a la vez en inglés y en español (skill `i18n-y-demo`).
+9. **Documentación**: «Limitations» y «What's missing» en los dos README a la vez, y la sección
    «Support Windows» de `TODO.md` (que hoy habla de Windows nativo y no menciona WSL).
+
+**Los tests fijan con un mock si existe `osascript`.** El CI corre en Ubuntu, donde no está, y en
+macOS, donde sí. Un test que dependa del sistema real pasaría en uno y fallaría en el otro.
 
 ## Plan de pruebas en WSL (primera tanda, antes de tocar código)
 
@@ -99,28 +121,36 @@ iniciada.
    destino de tmux (es lo que arregla el punto 1 del diseño).
 7. `./install.sh`. Hoy debería negarse.
 
-Con eso se cierran las decisiones abiertas y se implementa en una rama con PR.
+Si los resultados contradicen algo de *Estado actual* o del *Diseño*, se corrige la spec antes de
+implementar. Después se implementa en una rama con PR.
 
-## Decisiones abiertas
+## Decisiones
 
-- **¿El punto 2 del diseño cambia algo en macOS?** Hoy, una sesión de tmux cuyo cliente está en un
-  terminal que no es iTerm (por ejemplo, el de VS Code) acaba en `pestaña_nueva`, que abre un
-  segundo cliente en una pestaña nueva de iTerm. Con `switch-client` se quedaría en el cliente
-  que ya tiene. Parece mejor, pero cambia el comportamiento en Mac y hay que confirmarlo con el
-  dueño del repo.
-- **El ⚠ en todas las filas fuera de tmux.** En WSL sin tmux no hay salto posible, así que el
-  aviso no aporta nada y llena la pantalla. ¿Se quita cuando no hay ningún mapa de ventanas?
-- **`--recent` y `--restore` en WSL.** Reanudan con `pestaña_nueva()` (AppleScript). Dentro de
-  tmux se podría usar `tmux new-window -c <cwd> 'claude --resume <id>'`. Hoy no está en el
-  alcance; decidir si entra o si basta con un mensaje claro.
-- **El mapa de `get_procesos()` con `"?"`.** Es inocuo, pero conviene ignorar `?` igual que
-  `??`.
+Las cerró el dueño del repo el 2026-11-30.
+
+1. **En Mac no cambia nada.** El `switch-client` del punto 2 solo se usa donde no existe
+   `osascript`. En Mac, una sesión de tmux cuyo cliente está en un terminal que `ccl` no controla
+   (VS Code, Ghostty, kitty) sigue abriendo una pestaña de iTerm con un segundo `attach`. Con
+   `switch-client` cambiaría lo que muestra ese terminal, pero sin AppleScript no hay forma de
+   traerlo al frente, y Enter parecería no hacer nada. El borrador decía que el punto 2 no
+   necesitaba comprobar la plataforma, y por este caso sí la necesita.
+2. **El ⚠ se queda y cambia el texto del aviso.** Con la regex arreglada, en WSL solo lo llevan
+   las sesiones que están fuera de tmux, que son justo las que Enter no alcanza. El aviso dice por
+   qué y qué hacer, en vez de «no encuentro la ventana». Sin tmux lo llevan todas, pero ese no es
+   el modo de uso soportado en WSL, y no merece una regla para esconderlo.
+3. **`--recent` y `--saved` entran; `--restore` no.** En WSL la caída más probable es un
+   `wsl --shutdown` o un reinicio de Windows, que matan también tmux, y es justo el caso para el
+   que existe `--recent`. `--restore` devuelve cada sesión a su ventana, su pestaña y su
+   escritorio, algo que solo tiene sentido en Mac. En WSL, la recuperación ya la cubre `--recent`.
+4. **`?` se ignora igual que `??`.** Hoy entra en el mapa como si fuera un tty y aparece en los
+   avisos donde debería decir «proceso muerto».
 
 ## Fuera de alcance
 
 - **Windows Terminal**: abrir pestañas con `wt.exe` desde WSL, o ir a una pestaña concreta. No hay
   forma de pasar de pty a pestaña.
 - **Windows nativo** (sin WSL): no hay `termios`. `TODO.md` lo detalla.
+- **`--restore` en WSL** (decisión 3).
 - **`-w` desde un atajo global de Windows**: no hay un equivalente a Hammerspoon o Raycast en el
   diseño.
 - **Escritorios (Spaces)**: son de macOS, y `_hs()` ya devuelve `None` sin Hammerspoon.
