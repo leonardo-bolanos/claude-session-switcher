@@ -52,6 +52,10 @@ that source, with an interface, plus the jump to the right window.
   supported. **tmux is supported** on top of iTerm2 (optional). Sessions in any other terminal
   (VS Code, Ghostty, Warp…) are still listed with everything, but marked ⚠: they can't be jumped
   to, because those apps expose no way to address a tab.
+- **Linux / WSL** — there's no AppleScript, so the jump goes through **tmux**: run `ccl` and your
+  Claude sessions inside tmux, and `Enter` switches the tmux client to that session
+  (`tmux switch-client`). Sessions outside tmux are listed but marked ⚠: `ccl` only jumps to tmux
+  sessions there. Verified on WSL2 (Ubuntu) with Windows Terminal.
 - **Python 3.7+** (for `datetime.fromisoformat`). No external dependencies.
 - **Claude Code** v2.1.139 or newer (when `claude agents` landed).
 
@@ -694,13 +698,27 @@ dependencies, no manual recording step, and it exposes none of your actual repos
   changes, the row just stops leading to the tab.
 - **iTerm2 only** for the window jump. The listing works in any terminal. Terminal.app would be
   viable (it exposes `tty` over AppleScript) and so would tmux; see [TODO.md](TODO.md).
-- **macOS only.** On Windows the script won't even start: the panel uses `termios`/`tty`, which
-  don't exist there. Porting it is real work, not a tweak — broken down in [TODO.md](TODO.md).
+- **macOS and Linux/WSL only.** On native Windows (without WSL) the script won't even start: the
+  panel uses `termios`/`tty`, which don't exist there. Porting it is real work, not a tweak —
+  broken down in [TODO.md](TODO.md).
+- **On Linux/WSL the jump only reaches tmux sessions.** There's no way to bring a Windows Terminal
+  tab to the front, so: a tmux session attached in *another* tab changes there, and `ccl` tells you
+  which tmux session it is so you can go by hand; a detached one is attached to the current client
+  when `ccl` runs inside tmux (never nested), or `ccl` prints the `tmux attach -t …` to run.
+- **`--restore` isn't available on Linux/WSL**: it puts each session back in its window, tab and
+  desktop, which only makes sense on macOS. Use `ccl --recent`, which reopens each session in a
+  new tmux window (or prints the command to run when you're outside tmux).
+- **Keys on Linux/WSL depend on your terminal.** In Windows Terminal, `Alt-1…9` arrive as
+  `Ctrl-A…Ctrl-I` (measured with `cat -v`), so `ccl` can't tell `Alt-3` from `Ctrl-C` — it quits.
+  Jump by typing the number and `Enter`, or run `ccl <n>`. In VS Code's integrated terminal,
+  `Ctrl-G`, `Ctrl-P` and `Ctrl-E` are taken by VS Code before `ccl` sees them (setting
+  `terminal.integrated.sendKeybindingsToShell` hands them over). Arrows, `Enter`, `Esc`, `Tab`,
+  `Ctrl-T/N/G/P/E` and the mouse work in Windows Terminal.
 
 ## What's missing
 
-Terminal.app, Windows, other terminals and some smaller details, with what's already been
-researched about each: [TODO.md](TODO.md).
+Terminal.app, native Windows, other terminals and some smaller details, with what's already
+been researched about each: [TODO.md](TODO.md).
 
 ## License
 

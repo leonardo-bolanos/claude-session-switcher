@@ -51,6 +51,10 @@ fuente, con interfaz y con el salto a la ventana correcta.
   soportadas. Las sesiones en cualquier otra terminal (VS Code, Ghostty, Warp…) se siguen listando
   con todos sus datos, pero marcadas con ⚠: no se puede saltar a ellas porque esas apps no exponen
   ninguna forma de direccionar una pestaña.
+- **Linux / WSL** — no hay AppleScript, así que el salto va por **tmux**: corre `ccl` y tus sesiones
+  de Claude dentro de tmux, y `Enter` cambia el cliente de tmux a esa sesión (`tmux switch-client`).
+  Las sesiones fuera de tmux se listan pero salen marcadas con ⚠: ahí `ccl` solo salta a sesiones
+  de tmux. Verificado en WSL2 (Ubuntu) con Windows Terminal.
 - **Python 3.7+** (por `datetime.fromisoformat`). Sin dependencias externas.
 - **Claude Code** v2.1.139 o superior (cuando apareció `claude agents`).
 
@@ -705,13 +709,28 @@ Sin dependencias, sin paso de grabación manual, y no expone ninguno de tus repo
 - **Solo iTerm2** para el salto de ventana. El listado funciona en cualquier terminal.
   Terminal.app sí sería viable (expone `tty` por AppleScript) y tmux también; ver
   [TODO.md](TODO.md).
-- **Solo macOS.** En Windows el script ni arranca: el panel usa `termios`/`tty`, que no existen
-  ahí. Portarlo es un trabajo real, no un ajuste — está desglosado en [TODO.md](TODO.md).
+- **Solo macOS y Linux/WSL.** En Windows nativo (sin WSL) el script ni arranca: el panel usa
+  `termios`/`tty`, que no existen ahí. Portarlo es un trabajo real, no un ajuste — está desglosado
+  en [TODO.md](TODO.md).
+- **En Linux/WSL el salto solo llega a sesiones de tmux.** No hay forma de traer al frente una
+  pestaña de Windows Terminal, así que: una sesión de tmux enganchada en *otra* pestaña cambia
+  allí, y `ccl` te dice cuál es la sesión de tmux para ir a mano; una suelta se engancha al
+  cliente actual cuando `ccl` corre dentro de tmux (nunca anidada), o `ccl` imprime el
+  `tmux attach -t …` que hay que ejecutar.
+- **`--restore` no está disponible en Linux/WSL**: devuelve cada sesión a su ventana, su pestaña y
+  su escritorio, y eso solo tiene sentido en macOS. Usa `ccl --recent`, que reabre cada sesión en
+  una ventana nueva de tmux (o imprime la orden a ejecutar si estás fuera de tmux).
+- **Las teclas en Linux/WSL dependen de tu terminal.** En Windows Terminal, `Alt-1…9` llegan como
+  `Ctrl-A…Ctrl-I` (medido con `cat -v`), así que `ccl` no distingue `Alt-3` de `Ctrl-C` — y sale.
+  Salta escribiendo el número y `Enter`, o con `ccl <n>`. En la terminal integrada de VS Code,
+  `Ctrl-G`, `Ctrl-P` y `Ctrl-E` los toma VS Code antes de que `ccl` los vea (el ajuste
+  `terminal.integrated.sendKeybindingsToShell` se los entrega). Flechas, `Enter`, `Esc`, `Tab`,
+  `Ctrl-T/N/G/P/E` y el ratón funcionan en Windows Terminal.
 
 ## Qué falta
 
-Terminal.app, Windows, otras terminales y algunos detalles menores, con lo ya investigado de cada
-uno: [TODO.md](TODO.md) (en inglés, como el resto de lo que mira quien vaya a contribuir).
+Terminal.app, Windows nativo, otras terminales y algunos detalles menores, con lo ya investigado
+de cada uno: [TODO.md](TODO.md) (en inglés, como el resto de lo que mira quien vaya a contribuir).
 
 ## Licencia
 

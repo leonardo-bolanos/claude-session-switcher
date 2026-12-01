@@ -194,6 +194,36 @@ este en el panel correcto.
 gratis si no hay tmux instalado o no hay servidor levantado — `_tmux()` devuelve None y el mapa
 queda vacio, que es el caso de casi todo el mundo.
 
+## Sin `osascript`: WSL y Linux (specs/006)
+
+**Todo lo de Linux se activa por `hay_osascript()`, no por `sys.platform`.** Mira el PATH con
+`shutil.which`, igual que tmux y Hammerspoon se detectan por si estan. En Mac no cambia nada, y por
+eso **los tests FIJAN con un mock si existe**: el CI de Ubuntu no lo tiene y el de macOS si, y un
+test que dependiera del sistema real pasaria en uno y fallaria en el otro. Pasa la suite entera con
+y sin un `osascript` falso en el PATH; si añades un test del salto o de `pestaña_nueva`, fija
+`ccl.hay_osascript` (los que describen AppleScript a `True`, los de WSL a `False`).
+
+**`TTY_RE` valida tambien lo que devuelve el AppleScript, y ensancharla no puede romper la trampa de
+los `text item delimiters`.** Acepta `pts/N` (Linux) ademas de `ttysNNN` (macOS); se usa siempre con
+`fullmatch`, y hay un test que fija que una cadena pegada (`/dev/ttys035/dev/ttys036`,
+`/dev/pts/0/dev/pts/1`) NO casa. `get_procesos()` ignora `?` (Linux) igual que `??` (macOS).
+
+**El salto sin osascript es de tmux, y de tmux solo.** `select-window` y `select-pane` siempre; luego
+`switch-client -c <cliente> -t <sesion>` si la sesion tiene cliente. Sin cliente: `switch-client -t`
+sobre el cliente actual si `ccl` corre dentro de tmux (**nunca `tmux attach` desde dentro: anida una
+sesion en otra**), o la orden `tmux attach` impresa si corre fuera. No hay forma de traer al frente
+una pestaña de Windows Terminal: si el cliente esta en otra, se cambia alli y `ccl` dice la sesion.
+
+**Reanudar (`--recent`, `--saved`) abre una ventana de tmux con `new-window -P -F '#{window_id}'`** y
+escribe la orden en ESA ventana con `send-keys -l ... -- <orden>` y un `Enter` aparte. La orden lleva
+una ruta del transcript: va como argumento de `tmux`, nunca por un shell propio, y conserva el
+`shlex.quote`. `pestaña_nueva` devuelve `ORDEN_IMPRESA` fuera de tmux, y el panel enseña la orden.
+`--restore` no se intenta sin osascript: solo tiene sentido con Spaces.
+
+**`Alt-<dígito>` no funciona en Windows Terminal: llega como `Ctrl-<letra>`** (`Alt-3` = `^C` = sale).
+Medido con `cat -v`. **No se remapea**: `ccl` no puede distinguir `Alt-3` de `Ctrl-C`, y tratar `\x03`
+como `Alt-3` romperia la salida. En la terminal de VS Code ademas se pierden `Ctrl-G/P/E`.
+
 ## Devolver una sesion a su escritorio (Spaces)
 
 **No se mueve ninguna ventana, y eso es la decision entera.** `hs.spaces.moveWindowToSpace` esta
