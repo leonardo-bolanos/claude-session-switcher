@@ -12,7 +12,7 @@ Uso:
     ccl --recent     las que murieron con tu terminal, y las reanuda
     ccl --recent --list   solo verlas, sin panel y sin tocar nada
     ccl --save       guarda las sesiones abiertas, antes de reiniciar el terminal
-    ccl --restore    las devuelve a su ventana y su escritorio (--list: solo ver)
+    ccl --restore    las devuelve a su ventana y su escritorio (macOS; --list: solo ver)
     ccl --saved      el panel, con las guardadas que aun no han vuelto en gris
     ccl --version    imprime la version
 
@@ -23,7 +23,7 @@ lo mismo se hace con Option-1..9.
 El numero de cada sesion es ESTABLE: se guarda en ~/.claude/ccl-numbers.json y se
 mantiene entre ejecuciones, aunque la lista se reordene. Se recicla cuando la sesion muere.
 
-Requiere macOS + iTerm2 (el salto de ventana usa AppleScript) y Python 3.7+.
+Requiere macOS + iTerm2, o Linux/WSL + tmux (el salto), y Python 3.7+.
 
 Detecta varias cuentas solo: ~/.claude y cualquier ~/.claude-<algo> con projects/
 dentro. Se puede fijar la lista con CCL_CONFIG_DIRS (separada por ':').
@@ -94,7 +94,7 @@ Usage:
     ccl --recent     sessions that died with your terminal, and resume them
     ccl --recent --list   just look at them, no panel, nothing touched
     ccl --save       save the open sessions, before you reset your terminal
-    ccl --restore    bring them back to their window and desktop (--list: just look)
+    ccl --restore    bring them back to their window and desktop (macOS; --list: just look)
     ccl --saved      the panel, with the saved ones not back yet in grey
     ccl --version    print the version
 
@@ -119,7 +119,7 @@ colleague's answer, a deploy, a review). Paused sessions get their own group and
 WAITING, so `-w` and Option-1..9 skip them. It's a mark of yours, stored in the same
 file (`pausadas`) — Claude Code can't tell the difference on its own.
 
-Requires macOS + iTerm2 (the window jump uses AppleScript) and Python 3.7+.
+Requires macOS + iTerm2, or Linux/WSL + tmux (the jump), and Python 3.7+.
 
 Detects several accounts on its own: ~/.claude and any ~/.claude-<something> with a
 projects/ directory inside. Pin the list with CCL_CONFIG_DIRS (':'-separated).
@@ -146,7 +146,7 @@ Uso:
     ccl --recent     las que murieron con tu terminal, y las reanuda
     ccl --recent --list   solo verlas, sin panel y sin tocar nada
     ccl --save       guarda las sesiones abiertas, antes de reiniciar el terminal
-    ccl --restore    las devuelve a su ventana y su escritorio (--list: solo ver)
+    ccl --restore    las devuelve a su ventana y su escritorio (macOS; --list: solo ver)
     ccl --saved      el panel, con las guardadas que aun no han vuelto en gris
     ccl --version    imprime la version
 
@@ -171,7 +171,7 @@ compañero, un despliegue, una revision). Van a su propio grupo y salen de ESPER
 que `-w` y Option-1..9 se las saltan. Es una marca tuya, guardada en el mismo archivo
 (`pausadas`) — Claude Code no puede distinguirlo solo.
 
-Requiere macOS + iTerm2 (el salto de ventana usa AppleScript) y Python 3.7+.
+Requiere macOS + iTerm2, o Linux/WSL + tmux (el salto), y Python 3.7+.
 
 Detecta varias cuentas solo: ~/.claude y cualquier ~/.claude-<algo> con projects/
 dentro. Se puede fijar la lista con CCL_CONFIG_DIRS (separada por ':').
