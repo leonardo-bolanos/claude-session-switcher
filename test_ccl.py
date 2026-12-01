@@ -663,6 +663,16 @@ class TestProcesos(unittest.TestCase):
         self.assertEqual(ttys[200], "ttys001")
         self.assertNotIn(100, ttys, "un proceso sin terminal no tiene tty")
 
+    def test_el_signo_de_interrogacion_de_linux_tampoco_es_un_tty(self):
+        """
+        specs/006, decision 4. macOS escribe `??` para un proceso sin terminal y Linux (WSL)
+        escribe `?`. Sin ignorarlo, `?` entraba en el mapa como si fuera un tty y la fila
+        salia con el aviso de «no encuentro la ventana» en vez de «proceso muerto».
+        """
+        ttys, _ = self._ps("  100     1 ?        claude\n  200   100 pts/3    bash\n")
+        self.assertNotIn(100, ttys, "un proceso sin terminal no tiene tty, se escriba como se escriba")
+        self.assertEqual(ttys[200], "pts/3")
+
     def test_cuenta_los_shells_hijos_directos(self):
         _, shells = self._ps(self.PS)
         self.assertEqual(shells[100], 2, "zsh y -zsh, no el python3 que cuelga de uno")
@@ -2990,9 +3000,14 @@ class TestTmux(unittest.TestCase):
     def setUp(self):
         self.orig = ccl._tmux
         self.llamadas = []
+        # Estos tests describen el salto de macOS. El CI de Ubuntu no tiene osascript: se FIJA que si
+        # (specs/006, "los tests fijan con un mock si existe osascript"); el salto de WSL es `TestSaltoSinOsascript`.
+        self.orig_osa = ccl.hay_osascript
+        ccl.hay_osascript = lambda: True
 
     def tearDown(self):
         ccl._tmux = self.orig
+        ccl.hay_osascript = self.orig_osa
 
     def _tmux_falso(self, paneles, clientes=""):
         def falso(*args):
@@ -3018,6 +3033,39 @@ class TestTmux(unittest.TestCase):
     def test_sin_tmux_o_sin_servidor_devuelve_vacio(self):
         ccl._tmux = lambda *a: None
         self.assertEqual(ccl.get_tmux_map(), {})
+
+    def test_TTY_RE_acepta_los_ttys_de_macOS_y_los_pts_de_Linux(self):
+        """specs/006, punto 1. tmux da `/dev/pts/N` en Linux y `TTY_RE` solo conocia el formato de macOS."""
+        for tty in ("ttys001", "/dev/ttys001", "tty1", "ttyp0", "pts/0", "/dev/pts/12"):
+            self.assertTrue(ccl.TTY_RE.fullmatch(tty), tty)
+
+    def test_TTY_RE_sigue_rechazando_las_cadenas_pegadas(self):
+        """
+        La trampa de los `text item delimiters` (CLAUDE.md): sin el delimitador, AppleScript
+        concatena los ttys y el resultado enfoca ventanas EQUIVOCADAS en silencio. Depende de
+        que una cadena pegada NO case, y ensanchar la regex para aceptar `pts/N` no puede
+        romperlo.
+        """
+        for pegado in ("/dev/ttys035/dev/ttys036", "ttys035ttys036", "/dev/pts/0/dev/pts/1",
+                       "pts/0pts/1", "/dev/ttys001/dev/pts/2", "pts/", "pts/x", "/dev/pts", ""):
+            self.assertIsNone(ccl.TTY_RE.fullmatch(pegado), pegado)
+
+    def test_el_mapa_de_tmux_sale_con_el_formato_de_Linux(self):
+        """Antes devolvia {} siempre: todas las lineas se descartaban por la regex (verificado en WSL2)."""
+        self._tmux_falso("/dev/pts/21\ts1:0.0\ts1\n/dev/pts/22\ts1:1.0\ts1\n",
+                         "s1\t/dev/pts/3\n")
+        self.assertEqual(ccl.get_tmux_map(),
+                         {"pts/21": ("s1:0.0", "s1", "pts/3"), "pts/22": ("s1:1.0", "s1", "pts/3")})
+
+    def test_el_mapa_de_Linux_casa_con_los_ttys_que_da_ps(self):
+        """Las claves se comparan con los ttys de `get_procesos()`, que salen de `ps` SIN el `/dev/`."""
+        self._tmux_falso("/dev/pts/21\ts1:0.0\ts1\n", "")
+        ses = [{"sessionId": "sid-a", "name": "n", "cwd": "/x/repo", "pid": 1}]
+        fila = ccl.build(ses, {1: "pts/21"}, {}, {"sid-a": 1}, ccl.get_tmux_map())[0]
+        self.assertEqual(fila["tmux"], ("s1:0.0", "s1"))
+
+    def test_una_cadena_pegada_de_pts_no_entra_al_mapa_de_ventanas(self):
+        self.assertEqual(ccl._parsear_mapa("1:2@@@/dev/pts/0/dev/pts/1", "Terminal"), {})
 
     def test_una_linea_rota_no_tumba_el_mapa(self):
         self._tmux_falso("basura sin tabuladores\n"
@@ -3091,6 +3139,195 @@ class TestTmux(unittest.TestCase):
                          "hay que buscar el tty del CLIENTE: el del panel no esta en iTerm")
 
 
+
+class TestSaltoSinOsascript(unittest.TestCase):
+    """
+    specs/006: en WSL no existe `osascript`, y el salto va por tmux (`switch-client`).
+
+    Todo lo nuevo se activa cuando NO existe `osascript` (`hay_osascript()`), no por la
+    plataforma: tmux y Hammerspoon tambien se detectan por si estan. En Mac no cambia nada
+    (decision 1). Los tests FIJAN con un mock si existe: el CI de Ubuntu no lo tiene y el de
+    macOS si, y un test que dependiera del sistema real pasaria en uno y fallaria en el otro.
+    """
+
+    def setUp(self):
+        self.orig = (ccl.hay_osascript, ccl._tmux, ccl.pestaña_nueva, ccl.subprocess.run,
+                     os.environ.get("TMUX"), os.environ.get("TMUX_PANE"))
+        ccl.hay_osascript = lambda: False
+        self.llamadas, self.propia, self.fallan = [], "trabajo", set()
+        self.osascript, self.abiertas = [], []
+
+        def falso(*args):
+            self.llamadas.append(args)
+            if args[0] in self.fallan:
+                return None                       # `_tmux` devuelve None si el comando falla
+            if args[0] == "display-message":
+                return self.propia + "\n"
+            return ""
+        ccl._tmux = falso
+        ccl.pestaña_nueva = lambda orden, quiet=False, space=None: self.abiertas.append(orden) or 0
+        ccl.subprocess.run = lambda argv, **k: self.osascript.append(argv) or type(
+            "R", (), {"returncode": 0, "stdout": "ok\n", "stderr": ""})()
+        os.environ.pop("TMUX", None)
+        os.environ.pop("TMUX_PANE", None)
+
+    def tearDown(self):
+        (ccl.hay_osascript, ccl._tmux, ccl.pestaña_nueva, ccl.subprocess.run, tm, pane) = self.orig
+        for k, v in (("TMUX", tm), ("TMUX_PANE", pane)):
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+    def _fila(self, cliente="pts/3", sesion="trabajo", destino="trabajo:1.0"):
+        return {"tmux": (destino, sesion), "tty_terminal": cliente, "ventana": None,
+                "name": "nombre", "repo": "repo", "tty": "pts/21", "num": 4, "cwd": "/x"}
+
+    def _dentro_de_tmux(self):
+        os.environ["TMUX"] = "/tmp/tmux-1000/default,1,0"
+        os.environ["TMUX_PANE"] = "%1"
+
+    def _focus(self, fila, quiet=False):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = ccl.focus(fila, quiet=quiet)
+        return rc, out.getvalue(), err.getvalue()
+
+    # -- sesion de tmux con cliente enganchado (punto 2)
+    def test_con_cliente_selecciona_ventana_y_panel_y_hace_switch_client(self):
+        self._dentro_de_tmux()
+        rc, out, _ = self._focus(self._fila())
+        self.assertEqual(rc, 0)
+        self.assertIn(("select-window", "-t", "trabajo:1"), self.llamadas)
+        self.assertIn(("select-pane", "-t", "trabajo:1.0"), self.llamadas)
+        self.assertIn(("switch-client", "-c", "/dev/pts/3", "-t", "trabajo"), self.llamadas)
+        self.assertIn("trabajo", out)
+
+    def test_nunca_toca_osascript_ni_abre_pestañas(self):
+        """El `Errno 2` de osascript era justo el fallo de hoy en WSL."""
+        self._dentro_de_tmux()
+        for fila in (self._fila(), self._fila(cliente=""), {**self._fila(), "tmux": None}):
+            self._focus(fila)
+        self.assertEqual(self.osascript, [])
+        self.assertEqual(self.abiertas, [])
+
+    def test_el_orden_es_ventana_panel_cliente(self):
+        self._dentro_de_tmux()
+        self._focus(self._fila())
+        nombres = [a[0] for a in self.llamadas if a[0] != "display-message"]
+        self.assertEqual(nombres, ["select-window", "select-pane", "switch-client"])
+
+    def test_si_el_cliente_es_de_su_sesion_no_avisa_de_otra_pestaña(self):
+        """Dentro de tmux y en la misma sesion, el salto se ve en el momento: es el modo recomendado."""
+        self._dentro_de_tmux()
+        _, out, _ = self._focus(self._fila(sesion="trabajo"))
+        self.assertNotIn(ccl.t("salto_tmux_otra_pestana", name="nombre", sesion="trabajo"), out)
+        self.assertIn(ccl.t("salto_tmux", name="nombre", sesion="trabajo"), out)
+
+    def test_si_esta_enganchada_en_otra_pestaña_lo_dice_y_dice_la_sesion(self):
+        """Windows Terminal no salta a esa pestaña: ccl dice en que sesion de tmux esta, para ir a mano."""
+        self._dentro_de_tmux()
+        self.propia = "otra"
+        _, out, _ = self._focus(self._fila(sesion="trabajo"))
+        self.assertEqual(out.strip(), ccl.t("salto_tmux_otra_pestana", name="nombre", sesion="trabajo"))
+        self.assertIn(("switch-client", "-c", "/dev/pts/3", "-t", "trabajo"), self.llamadas)
+
+    def test_fuera_de_tmux_con_cliente_tambien_avisa_de_la_pestaña(self):
+        _, out, _ = self._focus(self._fila())
+        self.assertIn(ccl.t("salto_tmux_otra_pestana", name="nombre", sesion="trabajo"), out)
+
+    # -- sesion de tmux sin cliente (punto 3)
+    def test_sin_cliente_y_dentro_de_tmux_cambia_el_cliente_actual_sin_attach(self):
+        """Nunca `tmux attach` desde dentro de tmux: anidaria una sesion dentro de otra."""
+        self._dentro_de_tmux()
+        rc, _, _ = self._focus(self._fila(cliente=""))
+        self.assertEqual(rc, 0)
+        self.assertIn(("switch-client", "-t", "trabajo"), self.llamadas)
+        self.assertFalse([a for a in self.llamadas if "-c" in a and a[0] == "switch-client"])
+        self.assertEqual(self.abiertas, [])
+
+    def test_sin_cliente_y_fuera_de_tmux_imprime_el_attach_y_no_el_errno(self):
+        rc, _, err = self._focus(self._fila(cliente="", sesion="mi sesion"))
+        self.assertEqual(rc, 1)
+        self.assertIn("tmux attach -t 'mi sesion'", err)           # entrecomillado: un espacio partiria la orden
+        self.assertNotIn("Errno", err)
+        self.assertFalse([a for a in self.llamadas if a[0] == "switch-client"])
+
+    # -- fallos
+    def test_si_switch_client_falla_no_dice_que_salto(self):
+        self._dentro_de_tmux()
+        self.fallan = {"switch-client"}
+        rc, out, err = self._focus(self._fila())
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn(ccl.t("no_se_pudo_enfocar", error="tmux switch-client"), err)
+
+    def test_una_sesion_fuera_de_tmux_dice_que_ccl_solo_salta_a_tmux(self):
+        fila = {**self._fila(), "tmux": None, "tty_terminal": None}
+        rc, _, err = self._focus(fila)
+        self.assertEqual(rc, 1)
+        self.assertIn(ccl.t("fuera_de_tmux", num=4, name="nombre", tty="pts/21"), err)
+        self.assertNotIn("iTerm", err)
+        self.assertEqual(self.llamadas, [])                        # sin tmux no hay nada que llamar
+
+    def test_quiet_no_imprime_nada(self):
+        self._dentro_de_tmux()
+        for fila in (self._fila(), self._fila(cliente=""), {**self._fila(), "tmux": None}):
+            _, out, err = self._focus(fila, quiet=True)
+            self.assertEqual((out, err), ("", ""))
+
+    # -- el aviso del panel (try_focus) y la decision 2: el aviso cambia de texto
+    def test_el_aviso_de_una_fila_fuera_de_tmux_no_habla_de_iterm(self):
+        aviso = ccl.try_focus({**self._fila(), "tmux": None}, "ok")
+        self.assertEqual(aviso, ccl.t("aviso_fuera_de_tmux", name="nombre"))
+        self.assertNotIn("window", aviso)
+
+    def test_el_aviso_de_una_suelta_fuera_de_tmux_lleva_la_orden_de_attach(self):
+        aviso = ccl.try_focus(self._fila(cliente="", sesion="s 1"), "ok")
+        self.assertEqual(aviso, ccl.t("aviso_adjuntar", name="nombre", orden="tmux attach -t 's 1'"))
+
+    def test_un_salto_que_sale_bien_devuelve_el_texto_de_exito_con_la_sesion(self):
+        self._dentro_de_tmux()
+        self.assertEqual(ccl.try_focus(self._fila(), "→ listo"), "→ listo" + ccl.t("en_tmux", sesion="trabajo"))
+
+    def test_try_focus_con_un_fallo_de_tmux_avisa_sin_mentir(self):
+        self._dentro_de_tmux()
+        self.fallan = {"switch-client"}
+        self.assertEqual(ccl.try_focus(self._fila(), "ok"), ccl.t("aviso_tmux_fallo", name="nombre", sesion="trabajo"))
+
+    # -- en Mac no cambia nada (decision 1)
+    def test_con_osascript_el_comportamiento_es_el_de_siempre(self):
+        ccl.hay_osascript = lambda: True
+        self._dentro_de_tmux()
+        # sin cliente: engancha en una pestaña nueva, como siempre
+        rc, _, _ = self._focus(self._fila(cliente=""))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.abiertas, ["tmux attach -t trabajo"])
+        self.assertFalse([a for a in self.llamadas if a[0] == "switch-client"])
+        # y el aviso es el de iTerm
+        self.assertEqual(ccl.try_focus({**self._fila(), "tmux": None, "ventana": None}, "ok"),
+                         ccl.t("aviso_sin_iterm", name="nombre"))
+
+    def test_hay_osascript_mira_el_PATH_no_la_plataforma(self):
+        ccl.hay_osascript = self.orig[0]
+        orig = ccl.shutil.which
+        try:
+            ccl.shutil.which = lambda nombre: "/usr/bin/osascript" if nombre == "osascript" else None
+            self.assertTrue(ccl.hay_osascript())
+            ccl.shutil.which = lambda nombre: None
+            self.assertFalse(ccl.hay_osascript())
+        finally:
+            ccl.shutil.which = orig
+
+    def test_los_textos_nuevos_existen_en_los_dos_idiomas(self):
+        nuevas = ("salto_tmux", "salto_tmux_otra_pestana", "fuera_de_tmux", "aviso_fuera_de_tmux",
+                  "adjuntar_a_mano", "aviso_adjuntar", "en_tmux", "aviso_tmux_fallo")
+        for lang in ("en", "es"):
+            for clave in nuevas:
+                self.assertIn(clave, ccl.TEXTOS[lang], f"{clave} falta en {lang}")
+        for clave in nuevas:                        # mismos marcadores en los dos idiomas
+            marcas = lambda txt: sorted(re.findall(r"\{(\w+)\}", txt))
+            self.assertEqual(marcas(ccl.TEXTOS["en"][clave]), marcas(ccl.TEXTOS["es"][clave]), clave)
+
 class TestEnfocarPorTty(unittest.TestCase):
     """
     "A veces al dar Enter o doble clic me lleva a otra sesión." `focus` saltaba a "la
@@ -3101,14 +3338,16 @@ class TestEnfocarPorTty(unittest.TestCase):
 
     def _enfocar(self, fila, salida="ok\n", codigo=0):
         argvs = []
-        orig = ccl.subprocess.run
+        orig, orig_osa = ccl.subprocess.run, ccl.hay_osascript
         ccl.subprocess.run = lambda argv, **k: argvs.append(argv) or type(
             "R", (), {"returncode": codigo, "stdout": salida, "stderr": "error"})()
+        # Esto prueba el salto por AppleScript: se FIJA que osascript existe (el CI de Ubuntu no lo tiene)
+        ccl.hay_osascript = lambda: True
         try:
             base = {"tmux": None, "num": 1, "name": "n", "repo": "r", "cwd": "/x"}
             return ccl.focus(dict(base, **fila), quiet=True), argvs
         finally:
-            ccl.subprocess.run = orig
+            ccl.subprocess.run, ccl.hay_osascript = orig, orig_osa
 
     def test_busca_el_tty_y_no_usa_el_indice_de_pestaña(self):
         res, argvs = self._enfocar({"ventana": ("iTerm2", "7", 3), "tty": "ttys012",

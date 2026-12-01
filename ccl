@@ -321,6 +321,18 @@ TEXTOS = {
         "actualizando": "refreshing…",
         "esperando_ordinal": "→ waiting #{n}: {name}",
         "aviso_sin_iterm": "⚠ can't find a window for {name}",
+        # --- sin osascript (WSL, specs/006): el salto va por tmux y solo a sesiones de tmux
+        "salto_tmux": "→ {name} — tmux session {sesion}",
+        "salto_tmux_otra_pestana": ("→ {name} — tmux session {sesion} changed in the tab it's attached "
+                                    "to; ccl can't bring that tab to the front"),
+        "en_tmux": " · tmux {sesion}",
+        "fuera_de_tmux": ("Session [{num}] {name} isn't inside tmux, and without osascript ccl "
+                          "only jumps to tmux sessions (tty={tty})."),
+        "aviso_fuera_de_tmux": "⚠ {name} is outside tmux — ccl only jumps to tmux sessions here",
+        "adjuntar_a_mano": ("Session [{num}] {name} is in a tmux session with no client. "
+                            "Attach it with: {orden}"),
+        "aviso_adjuntar": "⚠ {name} is in a detached tmux session — run: {orden}",
+        "aviso_tmux_fallo": "⚠ couldn't switch to tmux session {sesion} for {name}",
         "nota_guardada": "✎ note saved",
         "nota_borrada": "✎ note deleted",
         "nota_sin_cambios": "note unchanged",
@@ -453,6 +465,18 @@ TEXTOS = {
         "actualizando": "actualizando…",
         "esperando_ordinal": "→ {n}ª esperando: {name}",
         "aviso_sin_iterm": "⚠ no encuentro la ventana de {name}",
+        # --- sin osascript (WSL, specs/006): el salto va por tmux y solo a sesiones de tmux
+        "salto_tmux": "→ {name} — sesión de tmux {sesion}",
+        "salto_tmux_otra_pestana": ("→ {name} — la sesión de tmux {sesion} cambió en la pestaña donde "
+                                    "está enganchada; ccl no puede traer esa pestaña al frente"),
+        "en_tmux": " · tmux {sesion}",
+        "fuera_de_tmux": ("La sesion [{num}] {name} no esta dentro de tmux, y sin osascript ccl "
+                          "solo salta a sesiones de tmux (tty={tty})."),
+        "aviso_fuera_de_tmux": "⚠ {name} está fuera de tmux: aquí ccl solo salta a sesiones de tmux",
+        "adjuntar_a_mano": ("La sesion [{num}] {name} esta en una sesion de tmux sin cliente. "
+                            "Enganchala con: {orden}"),
+        "aviso_adjuntar": "⚠ {name} está en una sesión de tmux suelta — ejecuta: {orden}",
+        "aviso_tmux_fallo": "⚠ no se pudo cambiar a la sesión de tmux {sesion} de {name}",
         "nota_guardada": "✎ nota guardada",
         "nota_borrada": "✎ nota borrada",
         "nota_sin_cambios": "nota sin cambios",
@@ -628,7 +652,11 @@ def con_fondo(texto, ancho):
     return abrir + pad(texto, ancho).replace("\033[0m", "\033[0m" + abrir) + "\033[0m"
 
 ANSI_RE = re.compile(r"\033\[[0-9;]*m")
-TTY_RE = re.compile(r"(?:/dev/)?tty[a-z]*\d+")
+# macOS da `ttys001`; Linux (WSL) da `pts/0`, que es lo que tmux y `ps` escriben alli (specs/006, punto 1).
+# OJO: tambien valida los ttys que devuelve el AppleScript (`_parsear_mapa`), y la trampa de los
+# `text item delimiters` (CLAUDE.md) depende de que una cadena PEGADA —`/dev/ttys035/dev/ttys036`— NO
+# case. Se usa siempre con `fullmatch`; ensanchar la regex no puede cambiar eso, y hay un test que lo fija.
+TTY_RE = re.compile(r"(?:/dev/)?(?:tty[a-z]*\d+|pts/\d+)")
 
 
 def char_width(ch):
@@ -983,7 +1011,8 @@ def get_procesos():
             pid, ppid = int(crudo_pid), int(crudo_ppid)
         except ValueError:
             continue
-        if tty != "??":
+        # `??` en macOS, `?` en Linux: un proceso sin terminal (specs/006, decision 4)
+        if tty not in ("??", "?"):
             ttys[pid] = tty
         if os.path.basename(comm.strip()).lstrip("-") in SHELLS:
             shells[ppid] = shells.get(ppid, 0) + 1
@@ -1154,6 +1183,37 @@ def _tmux(*args):
     # sin servidor levantado tmux sale con error y un "no server running": no es un
     # fallo, es el caso normal de quien no usa tmux
     return res.stdout if res.returncode == 0 else None
+
+
+def hay_osascript():
+    """
+    ¿Existe `osascript`? Todo lo nuevo de specs/006 (WSL) se activa cuando NO existe.
+
+    Se mira el PATH, no `sys.platform`, igual que tmux y Hammerspoon se detectan por si estan: lo
+    que importa es si hay un AppleScript con el que mover ventanas, no en que sistema se corre. En
+    Mac no cambia nada (decision 1). Es una funcion aparte para que los tests la FIJEN con un mock:
+    el CI de Ubuntu no lo tiene y el de macOS si, y un test que dependiera del sistema real
+    pasaria en uno y fallaria en el otro.
+    """
+    return shutil.which("osascript") is not None
+
+
+def _sesion_tmux_propia():
+    """Nombre de la sesion de tmux en la que corre ccl, o None si corre fuera de tmux."""
+    pane = os.environ.get("TMUX_PANE")
+    if not (os.environ.get("TMUX") and pane):
+        return None
+    return (_tmux("display-message", "-p", "-t", pane, "#{session_name}") or "").strip() or None
+
+
+def _otra_pestana(row):
+    """
+    ¿El salto cambia una sesion de tmux que esta enganchada en OTRA pestaña del terminal?
+
+    Sin osascript no hay forma de traer esa pestaña al frente (Windows Terminal no expone que
+    pestaña tiene cada pty): el panel y la ventana cambian alli, pero hay que ir a mano.
+    """
+    return bool(row.get("tty_terminal")) and _sesion_tmux_propia() != row["tmux"][1]
 
 
 def get_tmux_map():
@@ -4668,7 +4728,65 @@ end run
 '''
 
 
+def _focus_sin_osascript(row, quiet):
+    """
+    El salto cuando no existe `osascript` (WSL): solo a sesiones de tmux, por `switch-client`.
+
+    specs/006, puntos 2 y 3. Hay tres casos y ninguno abre una pestaña (no hay con que):
+      · con cliente enganchado: `select-window` + `select-pane` y `switch-client -c <cliente>`. Si
+        ccl corre en ESE cliente, el salto se ve en el momento (el modo recomendado en WSL); si el
+        cliente esta en otra pestaña, cambia alli y ccl dice en que sesion de tmux esta.
+      · sin cliente y con ccl DENTRO de tmux: `switch-client -t <sesion>` sobre el cliente actual.
+        Nunca `tmux attach` desde dentro de tmux: anidaria una sesion dentro de otra.
+      · sin cliente y con ccl FUERA de tmux: imprime la orden `tmux attach`, no el `Errno 2`.
+    """
+    if not row.get("tmux"):
+        if not quiet:
+            print(t("fuera_de_tmux", num=row["num"], name=row["name"],
+                    tty=row["tty"] or t("proceso_muerto")), file=sys.stderr)
+            print(t("cwd", cwd=row["cwd"]), file=sys.stderr)
+        return 1
+    destino, sesion = row["tmux"]
+    _tmux("select-window", "-t", destino.rsplit(".", 1)[0])
+    _tmux("select-pane", "-t", destino)
+    cliente = row.get("tty_terminal")
+    if cliente:
+        cambio = _tmux("switch-client", "-c", "/dev/" + cliente, "-t", sesion)
+    elif os.environ.get("TMUX"):
+        cambio = _tmux("switch-client", "-t", sesion)
+    else:
+        if not quiet:
+            print(t("adjuntar_a_mano", num=row["num"], name=row["name"],
+                    orden="tmux attach -t " + shlex.quote(sesion)), file=sys.stderr)
+        return 1
+    if cambio is None:
+        if not quiet:
+            print(t("no_se_pudo_enfocar", error="tmux switch-client"), file=sys.stderr)
+        return 1
+    if not quiet:
+        print(t("salto_tmux_otra_pestana" if _otra_pestana(row) else "salto_tmux",
+                name=row["name"], sesion=sesion))
+    return 0
+
+
+def aviso_de_foco(row):
+    """
+    El aviso del panel cuando `focus` no pudo enfocar. En Mac es el de siempre; sin osascript
+    dice POR QUE y que hacer (specs/006, decision 2): el ⚠ se queda, cambia el texto.
+    """
+    if hay_osascript():
+        return t("aviso_sin_iterm", name=row["name"])
+    if not row.get("tmux"):
+        return t("aviso_fuera_de_tmux", name=row["name"])
+    if not row.get("tty_terminal") and not os.environ.get("TMUX"):
+        return t("aviso_adjuntar", name=row["name"],
+                 orden="tmux attach -t " + shlex.quote(row["tmux"][1]))
+    return t("aviso_tmux_fallo", name=row["name"], sesion=row["tmux"][1])
+
+
 def focus(row, quiet=False):
+    if not hay_osascript():
+        return _focus_sin_osascript(row, quiet)
     if row.get("tmux"):
         destino, sesion = row["tmux"]
         # Seleccionar el panel SIEMPRE, este enganchada la sesion o no: si esta suelta, se
@@ -4743,9 +4861,13 @@ def try_focus(row, exito):
     las copias se tragaba el fallo sin avisar.
     """
     if focus(row, quiet=True) != 0:
-        return t("aviso_sin_iterm", name=row["name"])
+        return aviso_de_foco(row)
     if row.get("sessionId") and not row.get("recoverable"):
         recordar_space(row["sessionId"])
+    if not hay_osascript() and row.get("tmux"):
+        # sin osascript el texto de exito dice ADEMAS en que sesion de tmux quedo, que es lo unico que
+        # permite ir a mano cuando esta enganchada en otra pestaña
+        return exito + t("en_tmux", sesion=row["tmux"][1])
     return exito
 
 
