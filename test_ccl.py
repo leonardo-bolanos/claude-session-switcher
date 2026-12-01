@@ -20,8 +20,11 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import stat
+import subprocess
+import sys
 import tempfile
 import termios
 import threading
@@ -3328,6 +3331,225 @@ class TestSaltoSinOsascript(unittest.TestCase):
             marcas = lambda txt: sorted(re.findall(r"\{(\w+)\}", txt))
             self.assertEqual(marcas(ccl.TEXTOS["en"][clave]), marcas(ccl.TEXTOS["es"][clave]), clave)
 
+
+class TestReanudarSinOsascript(unittest.TestCase):
+    """
+    specs/006, puntos 4 y 5. En WSL, `--recent` y `--saved` reabren la sesion en una ventana nueva de
+    tmux (el equivalente del `write text` de iTerm) y `--restore` no se intenta.
+
+    La orden lleva una ruta que sale del transcript, o sea de fuera: va como ARGUMENTO de `tmux`, nunca
+    interpolada en un comando de shell propio, y se mantiene la capa de `shlex.quote` de `orden_reanudar`.
+    """
+
+    def setUp(self):
+        self.orig = (ccl.hay_osascript, ccl._tmux, ccl.subprocess.run, os.environ.get("TMUX"))
+        ccl.hay_osascript = lambda: False
+        self.llamadas, self.fallan, self.osascript = [], set(), []
+
+        def falso(*args):
+            self.llamadas.append(args)
+            if args[0] in self.fallan:
+                return None
+            return "@7\n" if args[0] == "new-window" else ""
+        ccl._tmux = falso
+        ccl.subprocess.run = lambda argv, **k: self.osascript.append(argv) or type(
+            "R", (), {"returncode": 0, "stdout": "ok\n", "stderr": ""})()
+        os.environ["TMUX"] = "/tmp/tmux-1000/default,1,0"
+
+    def tearDown(self):
+        ccl.hay_osascript, ccl._tmux, ccl.subprocess.run, tm = self.orig
+        os.environ.pop("TMUX", None)
+        if tm is not None:
+            os.environ["TMUX"] = tm
+
+    FILA = {"sessionId": "abc-123", "cwd": "/home/u/mi repo", "name": "nombre", "repo": "repo",
+            "recoverable": True}
+
+    def _abrir(self):
+        return ccl.abrir(dict(self.FILA), "exito")
+
+    def test_dentro_de_tmux_abre_una_ventana_en_el_directorio_y_escribe_la_orden(self):
+        self.assertEqual(ccl.resume(dict(self.FILA), quiet=True), 0)
+        orden = ccl.orden_reanudar(self.FILA)
+        self.assertEqual(self.llamadas, [
+            ("new-window", "-P", "-F", "#{window_id}", "-c", "/home/u/mi repo"),
+            ("send-keys", "-l", "-t", "@7", "--", orden),
+            ("send-keys", "-t", "@7", "Enter"),
+        ])
+        self.assertEqual(self.osascript, [])
+
+    def test_la_orden_va_como_un_solo_argumento_y_con_su_shlex_quote(self):
+        fila = dict(self.FILA, cwd="/x/o'brien; rm -rf ~ $(id)", sessionId="a b")
+        ccl.resume(fila, quiet=True)
+        enviada = [a for a in self.llamadas if a[:2] == ("send-keys", "-l")][0][-1]
+        self.assertEqual(enviada, ccl.orden_reanudar(fila))
+        self.assertIn(ccl.shlex.quote("/x/o'brien; rm -rf ~ $(id)"), enviada)     # la ruta, entrecomillada
+        self.assertIn(ccl.shlex.quote("a b"), enviada)
+        # y NINGUNA llamada a tmux pasa por un shell: todo son argumentos sueltos
+        self.assertTrue(all(isinstance(a, tuple) for a in self.llamadas))
+
+    def test_escribe_la_orden_antes_del_enter_y_en_la_ventana_nueva(self):
+        ccl.resume(dict(self.FILA), quiet=True)
+        nombres = [a[0] + ("-l" if "-l" in a else "") for a in self.llamadas]
+        self.assertEqual(nombres, ["new-window", "send-keys-l", "send-keys"])
+        self.assertTrue(all("@7" in a for a in self.llamadas if a[0] == "send-keys"))
+
+    def test_sin_directorio_no_pone_la_opcion_c(self):
+        ccl.resume(dict(self.FILA, cwd=""), quiet=True)
+        self.assertEqual(self.llamadas[0], ("new-window", "-P", "-F", "#{window_id}"))
+
+    def test_si_tmux_no_puede_abrir_la_ventana_falla_sin_escribir_nada(self):
+        self.fallan = {"new-window"}
+        self.assertEqual(ccl.resume(dict(self.FILA), quiet=True), 1)
+        self.assertEqual([a[0] for a in self.llamadas], ["new-window"])
+
+    def test_si_falla_escribir_la_orden_tampoco_dice_que_reanudo(self):
+        self.fallan = {"send-keys"}
+        self.assertEqual(ccl.resume(dict(self.FILA), quiet=True), 1)
+        self.assertEqual(self._abrir(), ccl.t("no_se_pudo_recuperar", name="nombre"))
+
+    def test_el_panel_dice_ventana_de_tmux_no_pestaña(self):
+        self.assertEqual(self._abrir(), ccl.t("recuperando_tmux", name="nombre"))
+        self.assertNotIn("tab", self._abrir())
+
+    def test_el_comando_de_linea_dice_ventana_de_tmux(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ccl.resume(dict(self.FILA)), 0)
+        self.assertEqual(out.getvalue().strip(), ccl.t("recuperada_tmux", name="nombre", repo="repo"))
+
+    # -- fuera de tmux: no hay donde abrirla, se imprime la orden
+    def test_fuera_de_tmux_imprime_la_orden_para_copiarla(self):
+        os.environ.pop("TMUX", None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = ccl.resume(dict(self.FILA))
+        self.assertEqual(rc, ccl.ORDEN_IMPRESA)
+        self.assertIn(ccl.orden_reanudar(self.FILA), out.getvalue())
+        self.assertEqual(self.llamadas, [])                        # no toca tmux
+        self.assertEqual(self.osascript, [])
+
+    def test_fuera_de_tmux_el_panel_muestra_la_orden_en_la_linea_de_estado(self):
+        os.environ.pop("TMUX", None)
+        self.assertEqual(self._abrir(), ccl.t("recuperar_a_mano", name="nombre", orden=ccl.orden_reanudar(self.FILA)))
+
+    def test_fuera_de_tmux_y_en_silencio_no_imprime_nada(self):
+        os.environ.pop("TMUX", None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ccl.resume(dict(self.FILA), quiet=True)
+        self.assertEqual(out.getvalue(), "")
+
+    # -- en Mac no cambia nada
+    def test_con_osascript_sigue_abriendo_la_pestaña_de_iterm(self):
+        ccl.hay_osascript = lambda: True
+        self.assertEqual(ccl.resume(dict(self.FILA), quiet=True), 0)
+        self.assertEqual(self.llamadas, [])                        # ni una llamada a tmux
+        self.assertEqual(self.osascript[0][0], "osascript")
+        self.assertEqual(self._abrir(), ccl.t("recuperando", name="nombre"))
+
+    # -- --restore (punto 5)
+    def _restore(self, osascript):
+        ccl.hay_osascript = lambda: osascript
+        llamado = []
+        orig = (ccl.restaurar_sesiones, ccl.collect, ccl.cargar_snapshot, ccl.ids_vivos)
+        ccl.restaurar_sesiones = lambda *a, **k: llamado.append(1) or 0
+        ccl.collect = lambda: []
+        ccl.cargar_snapshot = lambda: {"sesiones": [{"sessionId": "x"}]}
+        ccl.ids_vivos = lambda rows: set()
+        out, argv = io.StringIO(), ccl.sys.argv
+        ccl.sys.argv = ["ccl", "--restore"]
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = ccl.main()
+        finally:
+            ccl.sys.argv = argv
+            (ccl.restaurar_sesiones, ccl.collect, ccl.cargar_snapshot, ccl.ids_vivos) = orig
+        return rc, out.getvalue(), llamado
+
+    def test_restore_no_intenta_nada_y_remite_a_recent(self):
+        rc, out, llamado = self._restore(osascript=False)
+        self.assertEqual(rc, 1)
+        self.assertEqual(llamado, [])
+        self.assertEqual(self.osascript, [])
+        self.assertEqual(out.strip(), ccl.t("restore_no_soportado"))
+        self.assertIn("--recent", out)
+
+    def test_restore_en_mac_sigue_su_camino(self):
+        rc, out, llamado = self._restore(osascript=True)
+        self.assertEqual(llamado, [1])
+        self.assertNotIn(ccl.t("restore_no_soportado"), out)
+
+    def test_los_textos_de_reanudar_existen_en_los_dos_idiomas(self):
+        for clave in ("recuperando_tmux", "recuperada_tmux", "recuperar_a_mano", "restore_no_soportado"):
+            for lang in ("en", "es"):
+                self.assertIn(clave, ccl.TEXTOS[lang], f"{clave} falta en {lang}")
+
+
+class TestInstalador(unittest.TestCase):
+    """
+    specs/006, punto 7. `install.sh` se negaba en Linux (`This is macOS only`). Ahora lo deja pasar con
+    un aviso: el salto solo funciona dentro de tmux. En macOS no cambia nada.
+
+    Hermetico: `uname`, `claude` y `tmux` son falsos y el HOME es temporal, asi que no toca el ~/.local/bin real
+    ni depende de lo que tenga instalado quien corra los tests.
+    """
+
+    def _instalar(self, sistema, con_tmux=True):
+        with tempfile.TemporaryDirectory() as d:
+            bin_ = os.path.join(d, "bin")
+            os.makedirs(bin_)
+            def falso(nombre, cuerpo):
+                ruta = os.path.join(bin_, nombre)
+                with open(ruta, "w") as f:
+                    f.write("#!/bin/sh\n" + cuerpo + "\n")
+                os.chmod(ruta, 0o755)
+            falso("uname", f'echo {sistema}')
+            falso("claude", 'echo "2.1.0 (Claude Code)"')
+            if con_tmux:
+                falso("tmux", 'echo "tmux 3.4"')
+            os.symlink(os.path.realpath(sys.executable), os.path.join(bin_, "python3"))
+            # El PATH lleva SOLO lo que el script necesita: si incluyera /usr/bin, el tmux real de quien corra los
+            # tests se colaria y «sin tmux» no seria hermetico.
+            for util in ("head", "mkdir", "ln", "chmod", "grep", "cat", "dirname"):
+                os.symlink(shutil.which(util), os.path.join(bin_, util))
+            home = os.path.join(d, "home")
+            os.makedirs(home)
+            r = subprocess.run([shutil.which("bash"), os.path.join(_HERE, "install.sh")], capture_output=True,
+                               text=True, env={"PATH": bin_, "HOME": home})
+            enlace = os.path.join(home, ".local", "bin", "ccl")
+            return r, os.path.islink(enlace)
+
+    def test_linux_ya_no_se_rechaza_e_instala(self):
+        r, enlazado = self._instalar("Linux")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(enlazado)
+        self.assertNotIn("macOS only", r.stdout + r.stderr)
+
+    def test_linux_avisa_de_que_el_salto_solo_funciona_en_tmux(self):
+        r, _ = self._instalar("Linux")
+        self.assertIn("only works inside tmux", r.stderr)
+        self.assertIn("tmux 3.4", r.stdout)
+
+    def test_linux_sin_tmux_avisa_pero_instala(self):
+        r, enlazado = self._instalar("Linux", con_tmux=False)
+        self.assertEqual(r.returncode, 0)
+        self.assertTrue(enlazado)
+        self.assertIn("Can't find tmux", r.stderr)
+
+    def test_macos_no_cambia_ni_habla_de_tmux(self):
+        r, enlazado = self._instalar("Darwin")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(enlazado)
+        self.assertNotIn("tmux", r.stdout + r.stderr)
+        self.assertNotIn("only works inside tmux", r.stderr)
+
+    def test_otro_sistema_sigue_rechazandose_y_no_instala(self):
+        r, enlazado = self._instalar("FreeBSD")
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(enlazado)
+        self.assertIn("Unsupported system (FreeBSD)", r.stderr)
+
 class TestEnfocarPorTty(unittest.TestCase):
     """
     "A veces al dar Enter o doble clic me lleva a otra sesión." `focus` saltaba a "la
@@ -3471,11 +3693,12 @@ class TestSpaces(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.orig = (ccl.NOTES_FILE, ccl._hs)
+        self.orig = (ccl.NOTES_FILE, ccl._hs, ccl.hay_osascript)
         ccl.NOTES_FILE = os.path.join(self.tmp.name, "notas.json")
+        ccl.hay_osascript = lambda: True      # specs/006: describe el AppleScript; el CI de Ubuntu no tiene osascript
 
     def tearDown(self):
-        ccl.NOTES_FILE, ccl._hs = self.orig
+        ccl.NOTES_FILE, ccl._hs, ccl.hay_osascript = self.orig
         self.tmp.cleanup()
 
     def test_sin_hammerspoon_no_pasa_nada(self):
@@ -3814,6 +4037,15 @@ class TestRecuperables(unittest.TestCase):
 class TestReanudar(unittest.TestCase):
     """`resume()`: dos capas de comillas, y las dos han mordido antes en este proyecto."""
 
+    def setUp(self):
+        # Estos tests describen el AppleScript de iTerm: se FIJA que osascript existe (specs/006). El CI de Ubuntu
+        # no lo tiene, y sin fijarlo `pestaña_nueva` iria por la rama de tmux. La de WSL es `TestReanudarSinOsascript`.
+        self._osa = ccl.hay_osascript
+        ccl.hay_osascript = lambda: True
+
+    def tearDown(self):
+        ccl.hay_osascript = self._osa
+
     def _capturar(self, fila):
         capturado = {}
 
@@ -3858,7 +4090,7 @@ class TestReanudar(unittest.TestCase):
         """Lo que hace que una recuperada vuelva a SU escritorio y no a donde estés."""
         vistas = []
         orig = ccl.pestaña_nueva
-        ccl.pestaña_nueva = lambda orden, quiet=False, space=None: (
+        ccl.pestaña_nueva = lambda orden, quiet=False, space=None, cwd=None: (
             vistas.append(space) or 0)
         try:
             ccl.resume({"cwd": "/x", "sessionId": "s", "name": "n", "repo": "r",
