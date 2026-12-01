@@ -124,6 +124,55 @@ iniciada.
 Si los resultados contradicen algo de *Estado actual* o del *Diseño*, se corrige la spec antes de
 implementar. Después se implementa en una rama con PR.
 
+## Resultados de la primera tanda (WSL2 real, 2026-12-01)
+
+Medidos por Jhonatan Ibarra en su WSL2 (Ubuntu, `6.18.58.1-microsoft-standard-WSL2`) con Windows Terminal.
+**Ninguno contradice *Estado actual* ni el *Diseño*.**
+
+| Prueba | Resultado |
+|---|---|
+| 1. Versiones | Python 3.14.4, tmux 3.6, Claude Code 2.1.332 (la spec se verificó con 3.12 y tmux 3.4); sin `osascript` ni Hammerspoon |
+| 2. Suites | `test_ccl.py` 533 OK; `test_panel.py` 146 OK, pero **338 s** (con `CCL_TEST_LENTO=2` pasaría de 10 min) |
+| 3. `claude agents --cwd ~ --json` | Existe. Trae `pid`, `sessionId`, `status`, `cwd`, `startedAt`, y además `name`, `kind`, `id`, `state` y, a veces, `waitingFor` |
+| 4. `./ccl --list` sin tmux | Todas las filas con ⚠, como se esperaba |
+| 5. Panel en Windows Terminal | Flechas, `Enter`, `Esc`, `Tab`, `Ctrl-T/N/G/P/E` y ratón llegan bien (miradas en el log de `CCL_DEBUG`). **`Alt-1…9` no llega como `Alt`** (ver abajo) |
+| 6. Mapa de tmux | `get_tmux_map()` devolvía `{}`: tmux da `/dev/pts/21` y `TTY_RE` no lo aceptaba |
+| 7. `./install.sh` | Se negaba: `This is macOS only` |
+
+**Hallazgo: en este terminal, `Alt` + dígito llega como el carácter de control con ese número.** Medido con
+`cat -v`: `Alt-1` da `^A` y `Alt-2` da `^B`; por tanto `Alt-3` es `^C` y `ccl` lo lee como `Ctrl-C`, o sea
+**sale** (`Alt-4` es `Ctrl-D`, que también sale; `Alt-5` es `Ctrl-E`, `Alt-7` es `Ctrl-G`, `Alt-9` es `Tab`).
+`ccl` no puede distinguir `Alt-3` de `Ctrl-C`. **No se remapea**: tratar `\x03` como `Alt-3` rompería la salida con
+`Ctrl-C`. Se documenta en los README, y para saltar por número quedan escribirlo + `Enter` y `ccl <n>`.
+
+**Hallazgo: en la terminal integrada de VS Code, `Ctrl-G`, `Ctrl-P` y `Ctrl-E` no llegan** (VS Code los usa para
+sus comandos: ir a un directorio reciente y *Quick Open*). Quien use `ccl` ahí necesita
+`terminal.integrated.sendKeybindingsToShell`. No pasa en Windows Terminal.
+
+**Sin medir:** el cambio de tamaño de la ventana (`ccl` no lo registra en el log de `CCL_DEBUG`, así que solo se
+confirma a ojo) y las sesiones de Claude reales dentro de tmux (el mapa y el salto se verificaron con un servidor
+de tmux 3.6 de verdad, no con sesiones de Claude).
+
+## Implementación
+
+Construida en `feat/wsl-tmux`, en el orden de *Diseño*. Lo que difiere o se añadió:
+
+- `hay_osascript()` (mira el PATH con `shutil.which`) es lo que activa todo lo nuevo, y es una función aparte para
+  que los tests la **fijen con un mock**: la suite da lo mismo con y sin `osascript` en el PATH (CI de Ubuntu y de
+  macOS). Los tests antiguos que describen el AppleScript lo fijan a `True`.
+- `pestaña_nueva` gana el parámetro `cwd`, que solo usa la rama de tmux, y devuelve `ORDEN_IMPRESA` (2) cuando no
+  abrió nada y quien llama debe enseñar la orden. La ventana de tmux se crea con `-P -F '#{window_id}'` para
+  escribir en ELLA y no en la ventana activa, y `send-keys` lleva `--` para que una orden que empezara por `-` no
+  se leyera como opción. Verificado contra un tmux 3.6 real: la ventana nace en el directorio (con espacios y
+  comillas) y la orden se ejecuta.
+- Para el salto con cliente enganchado, `ccl` sabe si el cliente es el suyo comparando la sesión de su panel
+  (`$TMUX_PANE`) con la de la fila. Si no lo es, el mensaje dice en qué pestaña cambió y la sesión de tmux.
+- El texto de éxito del panel lleva ` · tmux <sesion>` sin osascript, para poder ir a mano.
+- **Punto que dejo a decisión del dueño:** el punto 2 usa el cliente de la sesión *destino* (`-c` del cliente al
+  que esa sesión está enganchada). Si `ccl` corre en la sesión A y el destino está en la sesión B enganchada en otra
+  pestaña, el cliente de `ccl` no sigue. Se puede añadir un `switch-client -t B` sobre el cliente actual; no lo hice
+  porque la spec no lo pide y movería dos clientes a la vez.
+
 ## Decisiones
 
 Las cerró el dueño del repo el 2026-11-30.
