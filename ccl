@@ -1353,6 +1353,12 @@ def read_transcript(session_id, cfg_dir=None):
     if hallado is not None:
         info["ctx"] = hallado[0]
         info["ctx_model"] = hallado[1] or info.get("model")
+        # Tras la ultima respuesta Claude Code reinyecta archivos como `attachment`, y la
+        # cola puede no traer ni una respuesta: la columna `modelo` salia vacia justo ahi
+        # (9 de 24 sesiones vivas medidas, con la respuesta a 260-440 KB del final). La
+        # busqueda del contexto ya fue mas atras y ya sabe de que modelo era; no cuesta nada.
+        if not info.get("model") and hallado[1]:
+            info["model"] = hallado[1]
     return info
 
 

@@ -996,6 +996,26 @@ class TestContexto(unittest.TestCase):
         self._write("s", [respuesta(400000), compactacion(post=26729)] + self._relleno(300))
         self.assertEqual(ccl.read_transcript("s")["ctx"], 26729)
 
+    def test_el_modelo_tambien_se_encuentra_mas_alla_de_la_cola(self):
+        """
+        Lo mismo que el contexto: tras la ultima respuesta Claude Code reinyecta archivos, y
+        la cola de 64 KB solo trae adjuntos. Sin esto la columna `modelo` salia vacia justo en
+        esas sesiones: 9 de 24 vivas, con la ultima respuesta a 260-440 KB del final.
+        """
+        self._write("s", [respuesta(150000, model="claude-sonnet-5-5")] + self._relleno(300))
+        self.assertEqual(ccl.read_transcript("s")["model"], "claude-sonnet-5-5")
+
+    def test_el_modelo_de_la_cola_manda_sobre_el_lejano(self):
+        """Control: si la cola trae una respuesta es la de AHORA, y una vieja no la pisa."""
+        self._write("s", [respuesta(150000, model="claude-opus-5-5")] + self._relleno(100)
+                    + [respuesta(160000, model="claude-sonnet-5-5")])
+        self.assertEqual(ccl.read_transcript("s")["model"], "claude-sonnet-5-5")
+
+    def test_sin_ninguna_respuesta_el_modelo_sigue_sin_saberse(self):
+        """No se inventa uno: una sesion recien abierta no ha contestado todavia."""
+        self._write("s", self._relleno(300))
+        self.assertIsNone(ccl.read_transcript("s").get("model"))
+
     def test_la_lectura_lejana_se_cachea_y_se_rehace_si_el_archivo_cambia(self):
         ruta = self._write("s", [respuesta(150000)] + self._relleno(300))
         aperturas = []

@@ -47,6 +47,14 @@ Claude Code reinyecta los archivos como `attachment`, y la última respuesta lle
 atrás. Solo para eso, y solo si la cola no trae nada, `_contexto_lejano` lee hasta 2 MB, y lo
 cachea por tamaño y `mtime`.
 
+**Y esa misma lectura rescata el modelo.** Tras la última respuesta Claude Code reinyecta unos
+cuatro `attachment` de ~41 KB, así que en una sesión parada la cola de 64 KB puede no traer ni una
+respuesta del asistente: la columna `modelo` salía vacía en 9 de 24 sesiones vivas, con el último
+`model` a 260-440 KB del final. `read_transcript` toma entonces el de `ctx_model`, que ya se había
+buscado más atrás; si la cola trae uno, manda ese (es el de ahora). **`effort` tiene el mismo
+síntoma y sigue sin arreglar**: en esas mismas 9 sesiones está a 256-437 KB, y `ctx_model` no lo
+trae.
+
 **Los códigos ANSI rompen `ljust()`**: cuenta los escapes como caracteres visibles y desalinea
 las columnas. Para cualquier texto con color usa `vis()`, `pad()` y `clip()`, nunca `len()`
 ni `ljust()` directos.
