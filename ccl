@@ -67,7 +67,7 @@ NOTES_FILE = os.path.join(HOME, ".claude", "ccl-notes.json")
 ESPERAS_FILE = os.path.join(
     os.environ.get("CLIQ_ESPERAS_DIR") or os.path.join(HOME, ".local", "state", "cliq-esperas"),
     "estado.json")
-NOTE_MAX = 200           # la linea se recorta al pintar; esto es solo para no guardar
+NOTE_MAX = 200            # la linea se recorta al pintar; esto es solo para no guardar
                           # un pegote de miles de caracteres en el JSON
 TAIL_BYTES = 65536
 # Hasta donde se busca cuanto contexto lleva una sesion cuando la cola no lo dice. Tras una
@@ -2399,17 +2399,20 @@ def esperas_abiertas(ahora_ms=None):
         if isinstance(hasta, (int, float)) and hasta < ahora:
             continue
         sid, nombre = w.get("session_id"), w.get("session")
-        if sid:
+        # solo texto: una lista o un dict no pueden ser clave, y el TypeError se llevaria el
+        # panel entero por un archivo que ni es nuestro
+        if isinstance(sid, str) and sid:
             por_sid.setdefault(sid, []).append(w)
-        elif nombre:
+        elif isinstance(nombre, str) and nombre:
             por_nombre.setdefault(nombre, []).append(w)
     return por_sid, por_nombre
 
 
 def _quien_espera(w):
     """`(clave, nombre)` de quien aguarda una espera: el nombre, o el correo, o "grupo"."""
-    nombre = " ".join(str(sin_control(w.get("name") or "")).split())
-    correo = " ".join(str(sin_control(w.get("email") or "")).split())
+    # lo que no es texto no es un nombre: un `["a@b"]` saldria pintado como `['a`
+    nombre, correo = ((" ".join(sin_control(v).split()) if isinstance(v, str) else "")
+                      for v in (w.get("name"), w.get("email")))
     # el correo primero: es lo unico que comparten una espera de Cliq y una de correo con la
     # misma persona. Un chat sin persona (grupo, canal) se distingue por su chat_id.
     clave = (correo.lower() or str(w.get("cliq_id") or "") or nombre.lower()

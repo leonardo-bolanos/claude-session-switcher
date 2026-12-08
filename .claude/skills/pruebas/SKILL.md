@@ -50,6 +50,14 @@ deja las dos cosas iguales: los tests siguieron corriendo la version mutada, con
 restaurado, y fallaron como si el codigo estuviera mal. Si un test falla y el codigo que lees dice
 otra cosa, `dis.dis` de la funcion cargada lo confirma.
 
+**No edites `ccl` mientras `test_panel.py` corre, y lee el log, no el aviso.** Cada test del panel
+arranca su propio proceso, que lee el fuente en ese momento: una edición a mitad deja una corrida
+que mezcla dos versiones y no prueba ninguna. Y si lanzas la suite en segundo plano con
+`( python3 test_panel.py > log 2>&1; echo "exit=$?" >> log ) &`, el aviso de «completado, exit
+code 0» es el del `echo` o el del lanzador, no el de los tests: la verdad está en el `exit=` del
+log. Otra variante de lo mismo: `rm -f __pycache__/cclcpython-*.pyc && …` en zsh, con el glob sin
+coincidencias, aborta el `&&` y la suite no llega a correr (log de siete bytes).
+
 **Con `CCL_TEST_REFRESH` bajo, `ultima()` puede ser un repintado a medias.** El panel repinta en
 cada refresco, y el drenado corta donde le pille: en el runner de macOS del CI, que es lento, un
 test de pestañas leyo una pantalla sin sus ultimas filas y fallo sin nada roto. Si el test

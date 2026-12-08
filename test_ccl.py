@@ -5222,6 +5222,17 @@ class TestEsperas(_EsperasBase):
                 fh.write(contenido)
             self.assertEqual(self.contar(), ({}, {}), contenido)
 
+    def test_un_campo_que_no_es_texto_no_revienta_ni_se_pinta(self):
+        """Una lista no es clave de dict: el `TypeError` tumbaba `build()`, o sea el panel."""
+        malas = [self.espera(sid=["x"], nombre="n"), self.espera(sid=None, nombre={"a": 1}),
+                 self.espera(sid="s1", quien=5, email=["a@b"])]
+        self.escribir(*malas)
+        # la primera cae al nombre y la segunda no tiene donde caer; la tercera cuenta por id
+        self.assertEqual(self.contar(), ({"s1": 1}, {"n": 1}))
+        fila = row(1, "s1")
+        ccl.marcar_esperas([fila])
+        self.assertEqual([p["quien"] for p in fila["esperando_a"]], [ccl.t("esperando_chat")])
+
     def test_cuenta_las_abiertas_y_las_recibidas_y_nada_mas(self):
         """`recibida` ya trajo una respuesta pero sigue abierta: son las `OPEN_STATES` del skill."""
         self.escribir(self.espera("abierta"), self.espera("recibida"),
