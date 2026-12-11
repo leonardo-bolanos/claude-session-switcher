@@ -3177,6 +3177,8 @@ class TestSaltoSinOsascript(unittest.TestCase):
         self.orig = (ccl.hay_osascript, ccl._tmux, ccl.pestaña_nueva, ccl.subprocess.run,
                      os.environ.get("TMUX"), os.environ.get("TMUX_PANE"))
         ccl.hay_osascript = lambda: False
+        self.orig_wt = ccl.hay_wt
+        ccl.hay_wt = lambda: False
         self.llamadas, self.propia, self.fallan = [], "trabajo", set()
         self.osascript, self.abiertas = [], []
 
@@ -3189,13 +3191,17 @@ class TestSaltoSinOsascript(unittest.TestCase):
             return ""
         ccl._tmux = falso
         ccl.pestaña_nueva = lambda orden, quiet=False, space=None: self.abiertas.append(orden) or 0
+        self.pestana_encontrada = False
         ccl.subprocess.run = lambda argv, **k: self.osascript.append(argv) or type(
-            "R", (), {"returncode": 0, "stdout": "ok\n", "stderr": ""})()
+            "R", (), {"returncode": 0, "stderr": "",
+                      "stdout": ("ok\n" if argv[0] != "powershell.exe" or self.pestana_encontrada
+                                 else "no\n")})()
         os.environ.pop("TMUX", None)
         os.environ.pop("TMUX_PANE", None)
 
     def tearDown(self):
         (ccl.hay_osascript, ccl._tmux, ccl.pestaña_nueva, ccl.subprocess.run, tm, pane) = self.orig
+        ccl.hay_wt = self.orig_wt
         for k, v in (("TMUX", tm), ("TMUX_PANE", pane)):
             os.environ.pop(k, None)
             if v is not None:
@@ -3246,13 +3252,46 @@ class TestSaltoSinOsascript(unittest.TestCase):
         self.assertNotIn(ccl.t("salto_tmux_otra_pestana", name="nombre", sesion="trabajo"), out)
         self.assertIn(ccl.t("salto_tmux", name="nombre", sesion="trabajo"), out)
 
-    def test_si_esta_enganchada_en_otra_pestaña_lo_dice_y_dice_la_sesion(self):
-        """Windows Terminal no salta a esa pestaña: ccl dice en que sesion de tmux esta, para ir a mano."""
+    def test_si_esta_enganchada_en_otra_pestaña_y_ccl_esta_en_tmux_cambia_su_propio_cliente(self):
+        """Windows Terminal no trae esa pestaña al frente: el salto se hace en el cliente de ccl."""
         self._dentro_de_tmux()
         self.propia = "otra"
         _, out, _ = self._focus(self._fila(sesion="trabajo"))
-        self.assertEqual(out.strip(), ccl.t("salto_tmux_otra_pestana", name="nombre", sesion="trabajo"))
-        self.assertIn(("switch-client", "-c", "/dev/pts/3", "-t", "trabajo"), self.llamadas)
+        self.assertEqual(out.strip(), ccl.t("salto_tmux", name="nombre", sesion="trabajo"))
+        self.assertIn(("switch-client", "-t", "trabajo"), self.llamadas)
+        self.assertFalse([a for a in self.llamadas if "-c" in a and a[0] == "switch-client"])
+
+    def test_con_windows_terminal_abre_una_pestaña_con_tmux_attach(self):
+        self._dentro_de_tmux()
+        self.propia = "otra"
+        ccl.hay_wt = lambda: True
+        os.environ["WSL_DISTRO_NAME"] = "Ubuntu"
+        rc, out, _ = self._focus(self._fila(sesion="trabajo"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.osascript[-2][0], "powershell.exe")
+        self.assertIn(("set-option", "-t", "trabajo", "set-titles-string", "ccl:trabajo"), self.llamadas)
+        self.assertEqual(self.osascript[-1], ["wt.exe", "-w", "0", "new-tab", "wsl.exe", "-d", "Ubuntu",
+                                              "--", "tmux", "attach", "-t", "trabajo"])
+        self.assertEqual(out.strip(), ccl.t("pestana_wt", name="nombre", sesion="trabajo"))
+        self.assertFalse([a for a in self.llamadas if a[0] == "switch-client"])
+
+    def test_con_windows_terminal_si_la_pestaña_ya_existe_va_a_ella_y_no_abre_otra(self):
+        self._dentro_de_tmux()
+        self.propia = "otra"
+        self.pestana_encontrada = True
+        ccl.hay_wt = lambda: True
+        os.environ["WSL_DISTRO_NAME"] = "Ubuntu"
+        rc, out, _ = self._focus(self._fila(sesion="trabajo"))
+        self.assertEqual(rc, 0)
+        self.assertEqual([a[0] for a in self.osascript], ["powershell.exe"])
+        self.assertEqual(out.strip(), ccl.t("salto_tmux", name="nombre", sesion="trabajo"))
+
+    def test_con_windows_terminal_a_su_propia_sesion_no_abre_pestaña(self):
+        self._dentro_de_tmux()
+        ccl.hay_wt = lambda: True
+        os.environ["WSL_DISTRO_NAME"] = "Ubuntu"
+        self._focus(self._fila(sesion="trabajo"))
+        self.assertEqual(self.osascript, [])
 
     def test_fuera_de_tmux_con_cliente_tambien_avisa_de_la_pestaña(self):
         _, out, _ = self._focus(self._fila())
@@ -3343,7 +3382,7 @@ class TestSaltoSinOsascript(unittest.TestCase):
 
     def test_los_textos_nuevos_existen_en_los_dos_idiomas(self):
         nuevas = ("salto_tmux", "salto_tmux_otra_pestana", "fuera_de_tmux", "aviso_fuera_de_tmux",
-                  "adjuntar_a_mano", "aviso_adjuntar", "en_tmux", "aviso_tmux_fallo")
+                  "adjuntar_a_mano", "aviso_adjuntar", "en_tmux", "aviso_tmux_fallo", "pestana_wt")
         for lang in ("en", "es"):
             for clave in nuevas:
                 self.assertIn(clave, ccl.TEXTOS[lang], f"{clave} falta en {lang}")

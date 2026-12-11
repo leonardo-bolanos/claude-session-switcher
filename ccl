@@ -41,6 +41,7 @@ import datetime
 import functools
 import glob
 import json
+import base64
 import os
 import re
 import select
@@ -325,6 +326,7 @@ TEXTOS = {
         "salto_tmux": "→ {name} — tmux session {sesion}",
         "salto_tmux_otra_pestana": ("→ {name} — tmux session {sesion} changed in the tab it's attached "
                                     "to; ccl can't bring that tab to the front"),
+        "pestana_wt": "→ {name} — opened in a new Windows Terminal tab (tmux session {sesion})",
         "en_tmux": " · tmux {sesion}",
         "fuera_de_tmux": ("Session [{num}] {name} isn't inside tmux, and without osascript ccl "
                           "only jumps to tmux sessions (tty={tty})."),
@@ -475,6 +477,7 @@ TEXTOS = {
         "salto_tmux": "→ {name} — sesión de tmux {sesion}",
         "salto_tmux_otra_pestana": ("→ {name} — la sesión de tmux {sesion} cambió en la pestaña donde "
                                     "está enganchada; ccl no puede traer esa pestaña al frente"),
+        "pestana_wt": "→ {name} — abierta en una pestaña nueva de Windows Terminal (sesión de tmux {sesion})",
         "en_tmux": " · tmux {sesion}",
         "fuera_de_tmux": ("La sesion [{num}] {name} no esta dentro de tmux, y sin osascript ccl "
                           "solo salta a sesiones de tmux (tty={tty})."),
@@ -1208,6 +1211,77 @@ def hay_osascript():
     pasaria en uno y fallaria en el otro.
     """
     return shutil.which("osascript") is not None
+
+
+def hay_wt():
+    """
+    ¿Se puede abrir una pestaña de Windows Terminal desde aqui (WSL con `wt.exe` en el PATH)?
+
+    Funcion aparte, como `hay_osascript`, para que los tests la FIJEN: el CI no tiene wt.exe y una
+    maquina WSL si, y un test que dependiera del sistema real pasaria en uno y fallaria en el otro.
+    """
+    return bool(os.environ.get("WSL_DISTRO_NAME")) and shutil.which("wt.exe") is not None
+
+
+# Busca en Windows Terminal la pestaña cuyo titulo es $env:CCL_TAB y la selecciona. El nombre viaja
+# por el entorno (WSLENV), nunca dentro del script: sale de tmux, o sea de fuera. UI Automation es la
+# unica via: `wt.exe focus-tab` solo acepta un indice y ccl no sabe cual es el de cada pty.
+ENFOCAR_PESTANA_WT = r"""
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'
+$A=[System.Windows.Automation.AutomationElement]
+$raiz=$A::RootElement
+$ventanas=$raiz.FindAll('Children',(New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty,'CASCADIA_HOSTING_WINDOW_CLASS')))
+$tipo=New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty,[System.Windows.Automation.ControlType]::TabItem)
+foreach($w in $ventanas){
+  foreach($t in $w.FindAll('Descendants',$tipo)){
+    if($t.Current.Name -eq $env:CCL_TAB){
+      $t.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+      [W.U]::SetForegroundWindow([System.IntPtr]$w.Current.NativeWindowHandle) | Out-Null
+      'ok'; exit
+    }
+  }
+}
+'no'
+"""
+
+
+def _titulo_wt(sesion):
+    return "ccl:" + sesion
+
+
+def _rotular_sesion(sesion):
+    """
+    Hace que los clientes de esa sesion pongan `ccl:<sesion>` de titulo a su pestaña. Sin titulos
+    distintos todas se llaman «Ubuntu» y no hay forma de saber cual tiene cada sesion. Solo toca
+    la sesion destino (opciones de sesion), no la configuracion global de tmux.
+    """
+    _tmux("set-option", "-t", sesion, "set-titles", "on")
+    _tmux("set-option", "-t", sesion, "set-titles-string", _titulo_wt(sesion))
+
+
+def _enfocar_pestana_wt(sesion):
+    """True si ya hay una pestaña de Windows Terminal con esa sesion y se ha traido al frente."""
+    script = base64.b64encode(ENFOCAR_PESTANA_WT.encode("utf-16-le")).decode()
+    env = dict(os.environ, CCL_TAB=_titulo_wt(sesion),
+               WSLENV=(os.environ.get("WSLENV", "") + ":CCL_TAB").lstrip(":"))
+    res = subprocess.run(["powershell.exe", "-NoProfile", "-EncodedCommand", script],
+                         capture_output=True, text=True, errors="replace",
+                         stdin=subprocess.DEVNULL, env=env)
+    return res.returncode == 0 and res.stdout.strip() == "ok"
+
+
+def _pestana_wt(sesion):
+    """
+    Abre una pestaña de Windows Terminal con `tmux attach` a esa sesion. True si wt.exe acepto.
+
+    Va como lista de argumentos, nunca por un shell: el nombre de la sesion sale de tmux, o sea
+    de fuera. wt.exe no devuelve hasta que la pestaña existe, asi que son unas decimas.
+    """
+    res = subprocess.run(["wt.exe", "-w", "0", "new-tab", "wsl.exe", "-d",
+                          os.environ["WSL_DISTRO_NAME"], "--", "tmux", "attach", "-t", sesion],
+                         capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return res.returncode == 0
 
 
 def _sesion_tmux_propia():
@@ -4770,8 +4844,25 @@ def _focus_sin_osascript(row, quiet):
     destino, sesion = row["tmux"]
     _tmux("select-window", "-t", destino.rsplit(".", 1)[0])
     _tmux("select-pane", "-t", destino)
+    # En WSL con Windows Terminal el salto es una PESTAÑA nueva con `tmux attach`: es lo unico que
+    # se ve, porque no se puede traer al frente la pestaña donde ya esta enganchada la sesion. Si
+    # el destino es la sesion de ccl no hace falta: el cliente actual ya la esta mostrando.
+    if hay_wt() and _sesion_tmux_propia() != sesion:
+        _rotular_sesion(sesion)
+        if row.get("tty_terminal") and _enfocar_pestana_wt(sesion):
+            if not quiet:
+                print(t("salto_tmux", name=row["name"], sesion=sesion))
+            return 0
+        if _pestana_wt(sesion):
+            if not quiet:
+                print(t("pestana_wt", name=row["name"], sesion=sesion))
+            return 0
     cliente = row.get("tty_terminal")
-    if cliente:
+    # Dentro de tmux, el cliente que importa es el de QUIEN PULSO Enter: Windows Terminal no
+    # deja traer al frente la pestaña donde esta enganchada la sesion destino, y moverla alli
+    # no se ve ("le doy Enter y no me lleva"). Una sesion de tmux admite varios clientes.
+    propio = bool(os.environ.get("TMUX")) and _otra_pestana(row)
+    if cliente and not propio:
         cambio = _tmux("switch-client", "-c", "/dev/" + cliente, "-t", sesion)
     elif os.environ.get("TMUX"):
         cambio = _tmux("switch-client", "-t", sesion)
@@ -4785,7 +4876,7 @@ def _focus_sin_osascript(row, quiet):
             print(t("no_se_pudo_enfocar", error="tmux switch-client"), file=sys.stderr)
         return 1
     if not quiet:
-        print(t("salto_tmux_otra_pestana" if _otra_pestana(row) else "salto_tmux",
+        print(t("salto_tmux_otra_pestana" if (not propio and _otra_pestana(row)) else "salto_tmux",
                 name=row["name"], sesion=sesion))
     return 0
 
