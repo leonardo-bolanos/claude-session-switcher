@@ -72,6 +72,8 @@ Hammerspoon se detectan por si están. No se mira `sys.platform`. En Mac no camb
      el modo de uso recomendado en WSL**, y el README lo dice.
    - Si el cliente está en otra pestaña de Windows Terminal, la sesión cambia en esa pestaña,
      pero Windows Terminal no salta a ella. `ccl` dice en qué sesión de tmux está, para ir a mano.
+     **Superado por la ampliación de Windows Terminal** (ver *Implementación*): con `wt.exe` se
+     trae esa pestaña al frente, y sin `wt.exe` se cambia el cliente propio.
 3. **Saltar a una sesión de tmux sin cliente (detached)**:
    - Con `ccl` dentro de tmux (`$TMUX`): `switch-client -t <sesion>` sobre el cliente actual.
      Nunca `tmux attach` desde dentro de tmux, que anidaría una sesión dentro de otra.
@@ -173,6 +175,39 @@ Construida en `feat/wsl-tmux`, en el orden de *Diseño*. Lo que difiere o se añ
   pestaña, el cliente de `ccl` no sigue. Se puede añadir un `switch-client -t B` sobre el cliente actual; no lo hice
   porque la spec no lo pide y movería dos clientes a la vez.
 
+## Ampliación: pestañas de Windows Terminal
+
+Pedida después de la primera tanda, al comprobar en WSL real que «Enter» sobre una sesión enganchada
+en otra pestaña cambiaba allí y no se veía nada. Lo de *Fuera de alcance* sobre `wt.exe` quedó
+revisado: sí hay forma de pasar de sesión de tmux a pestaña, **poniéndole título a la pestaña**.
+Se activa con `hay_wt()` (`WSL_DISTRO_NAME` y `wt.exe` en el PATH), función aparte para que los
+tests la fijen, como `hay_osascript`.
+
+- **`_rotular_sesion(sesion)`** pone `set-titles on` y `set-titles-string ccl:<sesion>` solo en esa
+  sesión de tmux (opciones de sesión, no globales), para que su pestaña se llame `ccl:<sesion>` en
+  vez de «Ubuntu». Es lo único que une una pestaña con una sesión.
+- **`_enfocar_pestana_wt(sesion)`** busca por UI Automation (`powershell.exe -EncodedCommand`, en
+  UTF-16LE y base64) un `TabItem` con ese título en las ventanas `CASCADIA_HOSTING_WINDOW_CLASS`,
+  lo selecciona y trae su ventana al frente. El título viaja por el entorno (`CCL_TAB` + `WSLENV`),
+  **nunca dentro del script**: sale de tmux, o sea de fuera. `wt.exe focus-tab` solo acepta un
+  índice y `ccl` no sabe cuál es el de cada pty.
+- **`_pestana_wt(sesion)`** abre `wt.exe -w 0 new-tab wsl.exe -d <distro> -- tmux attach -t <sesion>`,
+  como lista de argumentos y sin shell.
+- **Orden en `_focus_sin_osascript`**: tras `select-window` y `select-pane`, si hay `wt.exe` y la
+  sesión no es la de `ccl`: se rotula; si tiene cliente enganchado se intenta enfocar su pestaña; si
+  no se encuentra (o está suelta) se abre una nueva. Saltar a la sesión propia es un `switch-client`
+  normal, porque su cliente ya está delante.
+- **Sin `wt.exe`**, dentro de tmux, el salto a una sesión enganchada en otra pestaña **cambia el
+  cliente de `ccl`** (`switch-client -t`, sin `-c`): mover el cliente ajeno no se ve y parecía que
+  Enter no hacía nada. Esto **sustituye** al texto `salto_tmux_otra_pestana` en ese caso, que solo
+  queda fuera de tmux.
+- **Texto nuevo `pestana_wt`** («abierta en una pestaña nueva de Windows Terminal»), en los dos
+  idiomas.
+- **Limitaciones**: cuesta unas décimas de segundo; una pestaña renombrada a mano deja de
+  encontrarse y se abre otra; y si hay dos ventanas de Windows Terminal, la nueva va a la ventana 0.
+  **Sin verificar en un WSL real con varias pestañas** al escribir esto: los tests fijan los
+  argumentos con mocks, pero el comportamiento de UI Automation hay que comprobarlo a ojo.
+
 ## Decisiones
 
 Las cerró el dueño del repo el 2026-11-30.
@@ -196,8 +231,9 @@ Las cerró el dueño del repo el 2026-11-30.
 
 ## Fuera de alcance
 
-- **Windows Terminal**: abrir pestañas con `wt.exe` desde WSL, o ir a una pestaña concreta. No hay
-  forma de pasar de pty a pestaña.
+- **Windows Terminal** — *revisado, ver «Ampliación»*: ya se abre una pestaña con `wt.exe` y se
+  trae al frente la existente por su título. Sigue fuera: elegir la ventana de Windows Terminal
+  (siempre la 0) y cualquier otro terminal de Windows.
 - **Windows nativo** (sin WSL): no hay `termios`. `TODO.md` lo detalla.
 - **`--restore` en WSL** (decisión 3).
 - **`-w` desde un atajo global de Windows**: no hay un equivalente a Hammerspoon o Raycast en el

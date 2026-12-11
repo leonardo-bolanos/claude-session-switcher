@@ -219,8 +219,14 @@ los `text item delimiters`.** Acepta `pts/N` (Linux) ademas de `ttysNNN` (macOS)
 **El salto sin osascript es de tmux, y de tmux solo.** `select-window` y `select-pane` siempre; luego
 `switch-client -c <cliente> -t <sesion>` si la sesion tiene cliente. Sin cliente: `switch-client -t`
 sobre el cliente actual si `ccl` corre dentro de tmux (**nunca `tmux attach` desde dentro: anida una
-sesion en otra**), o la orden `tmux attach` impresa si corre fuera. No hay forma de traer al frente
-una pestaña de Windows Terminal: si el cliente esta en otra, se cambia alli y `ccl` dice la sesion.
+sesion en otra**), o la orden `tmux attach` impresa si corre fuera.
+
+**Con `wt.exe` (`hay_wt()`) la pestaña se encuentra por su TITULO.** `_rotular_sesion` pone
+`ccl:<sesion>` como titulo (opcion de sesion de tmux, no global), `_enfocar_pestana_wt` la busca por
+UI Automation con `powershell.exe` y, si no esta, `_pestana_wt` abre otra con `tmux attach`. El
+nombre viaja por el entorno (`WSLENV`), nunca dentro del script de PowerShell. Una pestaña renombrada
+a mano deja de encontrarse. Sin `wt.exe`, y dentro de tmux, se cambia el cliente PROPIO: mover el
+ajeno no se ve y parecia que Enter no hacia nada (specs/006, «Ampliación»).
 
 **Reanudar (`--recent`, `--saved`) abre una ventana de tmux con `new-window -P -F '#{window_id}'`** y
 escribe la orden en ESA ventana con `send-keys -l ... -- <orden>` y un `Enter` aparte. La orden lleva

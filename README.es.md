@@ -54,7 +54,9 @@ fuente, con interfaz y con el salto a la ventana correcta.
 - **Linux / WSL** — no hay AppleScript, así que el salto va por **tmux**: corre `ccl` y tus sesiones
   de Claude dentro de tmux, y `Enter` cambia el cliente de tmux a esa sesión (`tmux switch-client`).
   Las sesiones fuera de tmux se listan pero salen marcadas con ⚠: ahí `ccl` solo salta a sesiones
-  de tmux. Verificado en WSL2 (Ubuntu) con Windows Terminal.
+  de tmux. Con Windows Terminal (`wt.exe` en el PATH, que en WSL2 lo está por defecto) una sesión
+  que vive en otra pestaña se trae al frente, o se abre en una pestaña nueva con `tmux attach` si no
+  hay ninguna. Verificado en WSL2 (Ubuntu) con Windows Terminal.
 - **Python 3.7+** (por `datetime.fromisoformat`). Sin dependencias externas.
 - **Claude Code** v2.1.139 o superior (cuando apareció `claude agents`).
 
@@ -712,11 +714,15 @@ Sin dependencias, sin paso de grabación manual, y no expone ninguno de tus repo
 - **Solo macOS y Linux/WSL.** En Windows nativo (sin WSL) el script ni arranca: el panel usa
   `termios`/`tty`, que no existen ahí. Portarlo es un trabajo real, no un ajuste — está desglosado
   en [TODO.md](TODO.md).
-- **En Linux/WSL el salto solo llega a sesiones de tmux.** No hay forma de traer al frente una
-  pestaña de Windows Terminal, así que: una sesión de tmux enganchada en *otra* pestaña cambia
-  allí, y `ccl` te dice cuál es la sesión de tmux para ir a mano; una suelta se engancha al
-  cliente actual cuando `ccl` corre dentro de tmux (nunca anidada), o `ccl` imprime el
-  `tmux attach -t …` que hay que ejecutar.
+- **En Linux/WSL el salto solo llega a sesiones de tmux.** Con Windows Terminal, `ccl` renombra la
+  pestaña del destino a `ccl:<sesión de tmux>` (una opción de la sesión de tmux, no tu configuración
+  global), busca una pestaña con ese título por UI Automation de Windows (`powershell.exe`) y la
+  selecciona; si no hay, abre una pestaña nueva con `tmux attach`. Cuesta unas décimas de segundo, y
+  el título es lo único que une una sesión con su pestaña: una pestaña que renombras a mano deja de
+  encontrarse (y `ccl` abre otra). Saltar a la sesión donde corre el propio `ccl` es un
+  `switch-client` a secas. Sin `wt.exe` (Linux normal, o WSL sin Windows Terminal) una sesión
+  enganchada en *otro* terminal no se puede traer al frente: `ccl` cambia tu propio cliente a ella
+  cuando corre dentro de tmux (nunca anidada), o imprime el `tmux attach -t …` que hay que ejecutar.
 - **`--restore` no está disponible en Linux/WSL**: devuelve cada sesión a su ventana, su pestaña y
   su escritorio, y eso solo tiene sentido en macOS. Usa `ccl --recent`, que reabre cada sesión en
   una ventana nueva de tmux (o imprime la orden a ejecutar si estás fuera de tmux).
