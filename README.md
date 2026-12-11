@@ -52,6 +52,12 @@ that source, with an interface, plus the jump to the right window.
   supported. **tmux is supported** on top of iTerm2 (optional). Sessions in any other terminal
   (VS Code, Ghostty, Warp…) are still listed with everything, but marked ⚠: they can't be jumped
   to, because those apps expose no way to address a tab.
+- **Linux / WSL** — there's no AppleScript, so the jump goes through **tmux**: run `ccl` and your
+  Claude sessions inside tmux, and `Enter` switches the tmux client to that session
+  (`tmux switch-client`). With Windows Terminal (`wt.exe` on the PATH, which is the default on
+  WSL2) a session that lives in another tab is brought to the front, or opened in a new tab with
+  `tmux attach` if there's none. Sessions outside tmux are listed but marked ⚠: `ccl` only jumps
+  to tmux sessions there. Verified on WSL2 (Ubuntu) with Windows Terminal.
 - **Python 3.7+** (for `datetime.fromisoformat`). No external dependencies.
 - **Claude Code** v2.1.139 or newer (when `claude agents` landed).
 
@@ -694,13 +700,38 @@ dependencies, no manual recording step, and it exposes none of your actual repos
   changes, the row just stops leading to the tab.
 - **iTerm2 only** for the window jump. The listing works in any terminal. Terminal.app would be
   viable (it exposes `tty` over AppleScript) and so would tmux; see [TODO.md](TODO.md).
-- **macOS only.** On Windows the script won't even start: the panel uses `termios`/`tty`, which
-  don't exist there. Porting it is real work, not a tweak — broken down in [TODO.md](TODO.md).
+- **macOS and Linux/WSL only.** On native Windows (without WSL) the script won't even start: the
+  panel uses `termios`/`tty`, which don't exist there. Porting it is real work, not a tweak —
+  broken down in [TODO.md](TODO.md).
+- **On Linux/WSL the jump only reaches tmux sessions.** With Windows Terminal, `ccl` renames the
+  target's tab to `ccl:<tmux session>` (a tmux session option, not your global config), looks for
+  a tab with that title through Windows UI Automation (`powershell.exe`) and selects it; if there
+  isn't one it opens a new tab with `tmux attach`. That costs a few tenths of a second, and the
+  title is the only link between a session and its tab, so a tab you rename by hand stops being
+  found (and `ccl` opens another). Jumping to the session `ccl` itself runs in is a plain
+  `switch-client`. Without `wt.exe` (plain Linux, or WSL without Windows Terminal) a session
+  attached in *another* terminal can't be brought to the front: `ccl` switches your own client to
+  it when it runs inside tmux (never nested), or prints the `tmux attach -t …` to run.
+- **`--restore` isn't available on Linux/WSL**: it puts each session back in its window, tab and
+  desktop, which only makes sense on macOS. Use `ccl --recent`, which reopens each session in a
+  new tmux window (or prints the command to run when you're outside tmux).
+- **Keys on Linux/WSL depend on your terminal.** In Windows Terminal, `Alt-1…9` arrive as
+  `Ctrl-A…Ctrl-I` (measured with `cat -v`), so `ccl` can't tell `Alt-3` from `Ctrl-C` — it quits.
+  The substitute for `Alt-N` is `ccl -w <n>` (the `n`th session in the WAITING queue, which is
+  what `Alt-N` counts too). To get the real `Alt-N` back without touching `Ctrl-C`, you can tell
+  Windows Terminal to send `ESC` + the digit, which `ccl` already reads as `Alt-N`: in its
+  `settings.json`, under `"actions"`, add one entry per digit —
+  `{ "command": { "action": "sendInput", "input": "\u001b3" }, "keys": "alt+3" }` for `Alt-3`.
+  *(Suggested, not measured yet: check it with `cat -v` before relying on it.)*
+  In VS Code's integrated terminal,
+  `Ctrl-G`, `Ctrl-P` and `Ctrl-E` are taken by VS Code before `ccl` sees them (setting
+  `terminal.integrated.sendKeybindingsToShell` hands them over). Arrows, `Enter`, `Esc`, `Tab`,
+  `Ctrl-T/N/G/P/E` and the mouse work in Windows Terminal.
 
 ## What's missing
 
-Terminal.app, Windows, other terminals and some smaller details, with what's already been
-researched about each: [TODO.md](TODO.md).
+Terminal.app, native Windows, other terminals and some smaller details, with what's already
+been researched about each: [TODO.md](TODO.md).
 
 ## License
 

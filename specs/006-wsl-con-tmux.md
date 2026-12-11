@@ -72,6 +72,8 @@ Hammerspoon se detectan por si están. No se mira `sys.platform`. En Mac no camb
      el modo de uso recomendado en WSL**, y el README lo dice.
    - Si el cliente está en otra pestaña de Windows Terminal, la sesión cambia en esa pestaña,
      pero Windows Terminal no salta a ella. `ccl` dice en qué sesión de tmux está, para ir a mano.
+     **Superado por la ampliación de Windows Terminal** (ver *Implementación*): con `wt.exe` se
+     trae esa pestaña al frente, y sin `wt.exe` se cambia el cliente propio.
 3. **Saltar a una sesión de tmux sin cliente (detached)**:
    - Con `ccl` dentro de tmux (`$TMUX`): `switch-client -t <sesion>` sobre el cliente actual.
      Nunca `tmux attach` desde dentro de tmux, que anidaría una sesión dentro de otra.
@@ -124,6 +126,88 @@ iniciada.
 Si los resultados contradicen algo de *Estado actual* o del *Diseño*, se corrige la spec antes de
 implementar. Después se implementa en una rama con PR.
 
+## Resultados de la primera tanda (WSL2 real, 2026-12-01)
+
+Medidos por Jhonatan Ibarra en su WSL2 (Ubuntu, `6.18.58.1-microsoft-standard-WSL2`) con Windows Terminal.
+**Ninguno contradice *Estado actual* ni el *Diseño*.**
+
+| Prueba | Resultado |
+|---|---|
+| 1. Versiones | Python 3.14.4, tmux 3.6, Claude Code 2.1.332 (la spec se verificó con 3.12 y tmux 3.4); sin `osascript` ni Hammerspoon |
+| 2. Suites | `test_ccl.py` 533 OK; `test_panel.py` 146 OK, pero **338 s** (con `CCL_TEST_LENTO=2` pasaría de 10 min) |
+| 3. `claude agents --cwd ~ --json` | Existe. Trae `pid`, `sessionId`, `status`, `cwd`, `startedAt`, y además `name`, `kind`, `id`, `state` y, a veces, `waitingFor` |
+| 4. `./ccl --list` sin tmux | Todas las filas con ⚠, como se esperaba |
+| 5. Panel en Windows Terminal | Flechas, `Enter`, `Esc`, `Tab`, `Ctrl-T/N/G/P/E` y ratón llegan bien (miradas en el log de `CCL_DEBUG`). **`Alt-1…9` no llega como `Alt`** (ver abajo) |
+| 6. Mapa de tmux | `get_tmux_map()` devolvía `{}`: tmux da `/dev/pts/21` y `TTY_RE` no lo aceptaba |
+| 7. `./install.sh` | Se negaba: `This is macOS only` |
+
+**Hallazgo: en este terminal, `Alt` + dígito llega como el carácter de control con ese número.** Medido con
+`cat -v`: `Alt-1` da `^A` y `Alt-2` da `^B`; por tanto `Alt-3` es `^C` y `ccl` lo lee como `Ctrl-C`, o sea
+**sale** (`Alt-4` es `Ctrl-D`, que también sale; `Alt-5` es `Ctrl-E`, `Alt-7` es `Ctrl-G`, `Alt-9` es `Tab`).
+`ccl` no puede distinguir `Alt-3` de `Ctrl-C`. **No se remapea**: tratar `\x03` como `Alt-3` rompería la salida con
+`Ctrl-C`. Se documenta en los README, y para saltar por número quedan escribirlo + `Enter` y `ccl <n>`.
+
+**Hallazgo: en la terminal integrada de VS Code, `Ctrl-G`, `Ctrl-P` y `Ctrl-E` no llegan** (VS Code los usa para
+sus comandos: ir a un directorio reciente y *Quick Open*). Quien use `ccl` ahí necesita
+`terminal.integrated.sendKeybindingsToShell`. No pasa en Windows Terminal.
+
+**Sin medir:** el cambio de tamaño de la ventana (`ccl` no lo registra en el log de `CCL_DEBUG`, así que solo se
+confirma a ojo) y las sesiones de Claude reales dentro de tmux (el mapa y el salto se verificaron con un servidor
+de tmux 3.6 de verdad, no con sesiones de Claude).
+
+## Implementación
+
+Construida en `feat/wsl-tmux`, en el orden de *Diseño*. Lo que difiere o se añadió:
+
+- `hay_osascript()` (mira el PATH con `shutil.which`) es lo que activa todo lo nuevo, y es una función aparte para
+  que los tests la **fijen con un mock**: la suite da lo mismo con y sin `osascript` en el PATH (CI de Ubuntu y de
+  macOS). Los tests antiguos que describen el AppleScript lo fijan a `True`.
+- `pestaña_nueva` gana el parámetro `cwd`, que solo usa la rama de tmux, y devuelve `ORDEN_IMPRESA` (2) cuando no
+  abrió nada y quien llama debe enseñar la orden. La ventana de tmux se crea con `-P -F '#{window_id}'` para
+  escribir en ELLA y no en la ventana activa, y `send-keys` lleva `--` para que una orden que empezara por `-` no
+  se leyera como opción. Verificado contra un tmux 3.6 real: la ventana nace en el directorio (con espacios y
+  comillas) y la orden se ejecuta.
+- Para el salto con cliente enganchado, `ccl` sabe si el cliente es el suyo comparando la sesión de su panel
+  (`$TMUX_PANE`) con la de la fila. Si no lo es, el mensaje dice en qué pestaña cambió y la sesión de tmux.
+- El texto de éxito del panel lleva ` · tmux <sesion>` sin osascript, para poder ir a mano.
+- **Punto que dejo a decisión del dueño:** el punto 2 usa el cliente de la sesión *destino* (`-c` del cliente al
+  que esa sesión está enganchada). Si `ccl` corre en la sesión A y el destino está en la sesión B enganchada en otra
+  pestaña, el cliente de `ccl` no sigue. Se puede añadir un `switch-client -t B` sobre el cliente actual; no lo hice
+  porque la spec no lo pide y movería dos clientes a la vez.
+
+## Ampliación: pestañas de Windows Terminal
+
+Pedida después de la primera tanda, al comprobar en WSL real que «Enter» sobre una sesión enganchada
+en otra pestaña cambiaba allí y no se veía nada. Lo de *Fuera de alcance* sobre `wt.exe` quedó
+revisado: sí hay forma de pasar de sesión de tmux a pestaña, **poniéndole título a la pestaña**.
+Se activa con `hay_wt()` (`WSL_DISTRO_NAME` y `wt.exe` en el PATH), función aparte para que los
+tests la fijen, como `hay_osascript`.
+
+- **`_rotular_sesion(sesion)`** pone `set-titles on` y `set-titles-string ccl:<sesion>` solo en esa
+  sesión de tmux (opciones de sesión, no globales), para que su pestaña se llame `ccl:<sesion>` en
+  vez de «Ubuntu». Es lo único que une una pestaña con una sesión.
+- **`_enfocar_pestana_wt(sesion)`** busca por UI Automation (`powershell.exe -EncodedCommand`, en
+  UTF-16LE y base64) un `TabItem` con ese título en las ventanas `CASCADIA_HOSTING_WINDOW_CLASS`,
+  lo selecciona y trae su ventana al frente. El título viaja por el entorno (`CCL_TAB` + `WSLENV`),
+  **nunca dentro del script**: sale de tmux, o sea de fuera. `wt.exe focus-tab` solo acepta un
+  índice y `ccl` no sabe cuál es el de cada pty.
+- **`_pestana_wt(sesion)`** abre `wt.exe -w 0 new-tab wsl.exe -d <distro> -- tmux attach -t <sesion>`,
+  como lista de argumentos y sin shell.
+- **Orden en `_focus_sin_osascript`**: tras `select-window` y `select-pane`, si hay `wt.exe` y la
+  sesión no es la de `ccl`: se rotula; si tiene cliente enganchado se intenta enfocar su pestaña; si
+  no se encuentra (o está suelta) se abre una nueva. Saltar a la sesión propia es un `switch-client`
+  normal, porque su cliente ya está delante.
+- **Sin `wt.exe`**, dentro de tmux, el salto a una sesión enganchada en otra pestaña **cambia el
+  cliente de `ccl`** (`switch-client -t`, sin `-c`): mover el cliente ajeno no se ve y parecía que
+  Enter no hacía nada. Esto **sustituye** al texto `salto_tmux_otra_pestana` en ese caso, que solo
+  queda fuera de tmux.
+- **Texto nuevo `pestana_wt`** («abierta en una pestaña nueva de Windows Terminal»), en los dos
+  idiomas.
+- **Limitaciones**: cuesta unas décimas de segundo; una pestaña renombrada a mano deja de
+  encontrarse y se abre otra; y si hay dos ventanas de Windows Terminal, la nueva va a la ventana 0.
+  **Sin verificar en un WSL real con varias pestañas** al escribir esto: los tests fijan los
+  argumentos con mocks, pero el comportamiento de UI Automation hay que comprobarlo a ojo.
+
 ## Decisiones
 
 Las cerró el dueño del repo el 2026-11-30.
@@ -147,8 +231,9 @@ Las cerró el dueño del repo el 2026-11-30.
 
 ## Fuera de alcance
 
-- **Windows Terminal**: abrir pestañas con `wt.exe` desde WSL, o ir a una pestaña concreta. No hay
-  forma de pasar de pty a pestaña.
+- **Windows Terminal** — *revisado, ver «Ampliación»*: ya se abre una pestaña con `wt.exe` y se
+  trae al frente la existente por su título. Sigue fuera: elegir la ventana de Windows Terminal
+  (siempre la 0) y cualquier otro terminal de Windows.
 - **Windows nativo** (sin WSL): no hay `termios`. `TODO.md` lo detalla.
 - **`--restore` en WSL** (decisión 3).
 - **`-w` desde un atajo global de Windows**: no hay un equivalente a Hammerspoon o Raycast en el

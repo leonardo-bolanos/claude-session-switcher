@@ -21,13 +21,16 @@ echo
 
 # --- comprobaciones, sin abortar por avisos ---
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  warn "This is macOS only. The window jump uses AppleScript against iTerm2."
+# macOS salta a la ventana de iTerm2 con AppleScript. Linux (WSL) no tiene AppleScript: el salto va por tmux y
+# solo a sesiones de tmux (specs/006), asi que Linux pasa con un aviso en vez de rechazarse.
+OS="$(uname -s)"
+if [[ "$OS" != "Darwin" && "$OS" != "Linux" ]]; then
+  warn "Unsupported system ($OS). ccl runs on macOS (iTerm2) and on Linux/WSL (inside tmux)."
   exit 1
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
-  warn "Can't find python3. Install it with: brew install python"
+  warn "Can't find python3. Install it with: brew install python (macOS) or your package manager (Linux)."
   exit 1
 fi
 
@@ -44,10 +47,20 @@ if ! command -v claude >/dev/null 2>&1; then
 fi
 say "claude $(claude --version 2>/dev/null | head -1) ✓"
 
-if [[ ! -d "/Applications/iTerm.app" ]]; then
-  warn "No iTerm2 in /Applications. The listing will work, the window jump won't."
+if [[ "$OS" == "Darwin" ]]; then
+  if [[ ! -d "/Applications/iTerm.app" ]]; then
+    warn "No iTerm2 in /Applications. The listing will work, the window jump won't."
+  else
+    say "iTerm2 ✓"
+  fi
 else
-  say "iTerm2 ✓"
+  # Linux / WSL: no hay osascript, asi que el salto solo existe dentro de tmux.
+  warn "On Linux the window jump only works inside tmux: run ccl and your Claude sessions in tmux."
+  if command -v tmux >/dev/null 2>&1; then
+    say "$(tmux -V 2>/dev/null | head -1) ✓"
+  else
+    warn "Can't find tmux. The listing will work, the jump won't. Install it with your package manager."
+  fi
 fi
 
 # --- instalar (idempotente) ---

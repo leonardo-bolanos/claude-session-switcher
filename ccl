@@ -12,7 +12,7 @@ Uso:
     ccl --recent     las que murieron con tu terminal, y las reanuda
     ccl --recent --list   solo verlas, sin panel y sin tocar nada
     ccl --save       guarda las sesiones abiertas, antes de reiniciar el terminal
-    ccl --restore    las devuelve a su ventana y su escritorio (--list: solo ver)
+    ccl --restore    las devuelve a su ventana y su escritorio (macOS; --list: solo ver)
     ccl --saved      el panel, con las guardadas que aun no han vuelto en gris
     ccl --version    imprime la version
 
@@ -23,7 +23,7 @@ lo mismo se hace con Option-1..9.
 El numero de cada sesion es ESTABLE: se guarda en ~/.claude/ccl-numbers.json y se
 mantiene entre ejecuciones, aunque la lista se reordene. Se recicla cuando la sesion muere.
 
-Requiere macOS + iTerm2 (el salto de ventana usa AppleScript) y Python 3.7+.
+Requiere macOS + iTerm2, o Linux/WSL + tmux (el salto), y Python 3.7+.
 
 Detecta varias cuentas solo: ~/.claude y cualquier ~/.claude-<algo> con projects/
 dentro. Se puede fijar la lista con CCL_CONFIG_DIRS (separada por ':').
@@ -41,6 +41,7 @@ import datetime
 import functools
 import glob
 import json
+import base64
 import os
 import re
 import select
@@ -94,7 +95,7 @@ Usage:
     ccl --recent     sessions that died with your terminal, and resume them
     ccl --recent --list   just look at them, no panel, nothing touched
     ccl --save       save the open sessions, before you reset your terminal
-    ccl --restore    bring them back to their window and desktop (--list: just look)
+    ccl --restore    bring them back to their window and desktop (macOS; --list: just look)
     ccl --saved      the panel, with the saved ones not back yet in grey
     ccl --version    print the version
 
@@ -119,7 +120,7 @@ colleague's answer, a deploy, a review). Paused sessions get their own group and
 WAITING, so `-w` and Option-1..9 skip them. It's a mark of yours, stored in the same
 file (`pausadas`) — Claude Code can't tell the difference on its own.
 
-Requires macOS + iTerm2 (the window jump uses AppleScript) and Python 3.7+.
+Requires macOS + iTerm2, or Linux/WSL + tmux (the jump), and Python 3.7+.
 
 Detects several accounts on its own: ~/.claude and any ~/.claude-<something> with a
 projects/ directory inside. Pin the list with CCL_CONFIG_DIRS (':'-separated).
@@ -146,7 +147,7 @@ Uso:
     ccl --recent     las que murieron con tu terminal, y las reanuda
     ccl --recent --list   solo verlas, sin panel y sin tocar nada
     ccl --save       guarda las sesiones abiertas, antes de reiniciar el terminal
-    ccl --restore    las devuelve a su ventana y su escritorio (--list: solo ver)
+    ccl --restore    las devuelve a su ventana y su escritorio (macOS; --list: solo ver)
     ccl --saved      el panel, con las guardadas que aun no han vuelto en gris
     ccl --version    imprime la version
 
@@ -171,7 +172,7 @@ compañero, un despliegue, una revision). Van a su propio grupo y salen de ESPER
 que `-w` y Option-1..9 se las saltan. Es una marca tuya, guardada en el mismo archivo
 (`pausadas`) — Claude Code no puede distinguirlo solo.
 
-Requiere macOS + iTerm2 (el salto de ventana usa AppleScript) y Python 3.7+.
+Requiere macOS + iTerm2, o Linux/WSL + tmux (el salto), y Python 3.7+.
 
 Detecta varias cuentas solo: ~/.claude y cualquier ~/.claude-<algo> con projects/
 dentro. Se puede fijar la lista con CCL_CONFIG_DIRS (separada por ':').
@@ -321,6 +322,25 @@ TEXTOS = {
         "actualizando": "refreshing…",
         "esperando_ordinal": "→ waiting #{n}: {name}",
         "aviso_sin_iterm": "⚠ can't find a window for {name}",
+        # --- sin osascript (WSL, specs/006): el salto va por tmux y solo a sesiones de tmux
+        "salto_tmux": "→ {name} — tmux session {sesion}",
+        "salto_tmux_otra_pestana": ("→ {name} — tmux session {sesion} changed in the tab it's attached "
+                                    "to; ccl can't bring that tab to the front"),
+        "pestana_wt": "→ {name} — opened in a new Windows Terminal tab (tmux session {sesion})",
+        "en_tmux": " · tmux {sesion}",
+        "fuera_de_tmux": ("Session [{num}] {name} isn't inside tmux, and without osascript ccl "
+                          "only jumps to tmux sessions (tty={tty})."),
+        "aviso_fuera_de_tmux": "⚠ {name} is outside tmux — ccl only jumps to tmux sessions here",
+        "adjuntar_a_mano": ("Session [{num}] {name} is in a tmux session with no client. "
+                            "Attach it with: {orden}"),
+        "aviso_adjuntar": "⚠ {name} is in a detached tmux session — run: {orden}",
+        "aviso_tmux_fallo": "⚠ couldn't switch to tmux session {sesion} for {name}",
+        "recuperando_tmux": "↻ {name} — new tmux window",
+        "recuperada_tmux": "↻ {name} ({repo}) resumed in a new tmux window",
+        "recuperar_a_mano": "↻ {name} — outside tmux, run: {orden}",
+        "restore_no_soportado": ("--restore isn't supported on this system: it puts each session back in its "
+                                 "window, tab and desktop, which needs macOS. Use `ccl --recent` to resume the "
+                                 "ones that closed."),
         "nota_guardada": "✎ note saved",
         "nota_borrada": "✎ note deleted",
         "nota_sin_cambios": "note unchanged",
@@ -453,6 +473,25 @@ TEXTOS = {
         "actualizando": "actualizando…",
         "esperando_ordinal": "→ {n}ª esperando: {name}",
         "aviso_sin_iterm": "⚠ no encuentro la ventana de {name}",
+        # --- sin osascript (WSL, specs/006): el salto va por tmux y solo a sesiones de tmux
+        "salto_tmux": "→ {name} — sesión de tmux {sesion}",
+        "salto_tmux_otra_pestana": ("→ {name} — la sesión de tmux {sesion} cambió en la pestaña donde "
+                                    "está enganchada; ccl no puede traer esa pestaña al frente"),
+        "pestana_wt": "→ {name} — abierta en una pestaña nueva de Windows Terminal (sesión de tmux {sesion})",
+        "en_tmux": " · tmux {sesion}",
+        "fuera_de_tmux": ("La sesion [{num}] {name} no esta dentro de tmux, y sin osascript ccl "
+                          "solo salta a sesiones de tmux (tty={tty})."),
+        "aviso_fuera_de_tmux": "⚠ {name} está fuera de tmux: aquí ccl solo salta a sesiones de tmux",
+        "adjuntar_a_mano": ("La sesion [{num}] {name} esta en una sesion de tmux sin cliente. "
+                            "Enganchala con: {orden}"),
+        "aviso_adjuntar": "⚠ {name} está en una sesión de tmux suelta — ejecuta: {orden}",
+        "aviso_tmux_fallo": "⚠ no se pudo cambiar a la sesión de tmux {sesion} de {name}",
+        "recuperando_tmux": "↻ {name} — ventana nueva de tmux",
+        "recuperada_tmux": "↻ {name} ({repo}) reanudada en una ventana nueva de tmux",
+        "recuperar_a_mano": "↻ {name} — fuera de tmux, ejecuta: {orden}",
+        "restore_no_soportado": ("--restore no está soportado en este sistema: devuelve cada sesión a su "
+                                 "ventana, su pestaña y su escritorio, y eso solo existe en macOS. Usa "
+                                 "`ccl --recent` para reanudar las que se cerraron."),
         "nota_guardada": "✎ nota guardada",
         "nota_borrada": "✎ nota borrada",
         "nota_sin_cambios": "nota sin cambios",
@@ -628,7 +667,11 @@ def con_fondo(texto, ancho):
     return abrir + pad(texto, ancho).replace("\033[0m", "\033[0m" + abrir) + "\033[0m"
 
 ANSI_RE = re.compile(r"\033\[[0-9;]*m")
-TTY_RE = re.compile(r"(?:/dev/)?tty[a-z]*\d+")
+# macOS da `ttys001`; Linux (WSL) da `pts/0`, que es lo que tmux y `ps` escriben alli (specs/006, punto 1).
+# OJO: tambien valida los ttys que devuelve el AppleScript (`_parsear_mapa`), y la trampa de los
+# `text item delimiters` (CLAUDE.md) depende de que una cadena PEGADA —`/dev/ttys035/dev/ttys036`— NO
+# case. Se usa siempre con `fullmatch`; ensanchar la regex no puede cambiar eso, y hay un test que lo fija.
+TTY_RE = re.compile(r"(?:/dev/)?(?:tty[a-z]*\d+|pts/\d+)")
 
 
 def char_width(ch):
@@ -983,7 +1026,8 @@ def get_procesos():
             pid, ppid = int(crudo_pid), int(crudo_ppid)
         except ValueError:
             continue
-        if tty != "??":
+        # `??` en macOS, `?` en Linux: un proceso sin terminal (specs/006, decision 4)
+        if tty not in ("??", "?"):
             ttys[pid] = tty
         if os.path.basename(comm.strip()).lstrip("-") in SHELLS:
             shells[ppid] = shells.get(ppid, 0) + 1
@@ -1154,6 +1198,121 @@ def _tmux(*args):
     # sin servidor levantado tmux sale con error y un "no server running": no es un
     # fallo, es el caso normal de quien no usa tmux
     return res.stdout if res.returncode == 0 else None
+
+
+def hay_osascript():
+    """
+    ¿Existe `osascript`? Todo lo nuevo de specs/006 (WSL) se activa cuando NO existe.
+
+    Se mira el PATH, no `sys.platform`, igual que tmux y Hammerspoon se detectan por si estan: lo
+    que importa es si hay un AppleScript con el que mover ventanas, no en que sistema se corre. En
+    Mac no cambia nada (decision 1). Es una funcion aparte para que los tests la FIJEN con un mock:
+    el CI de Ubuntu no lo tiene y el de macOS si, y un test que dependiera del sistema real
+    pasaria en uno y fallaria en el otro.
+    """
+    return shutil.which("osascript") is not None
+
+
+def hay_wt():
+    """
+    ¿Se puede abrir una pestaña de Windows Terminal desde aqui (WSL con `wt.exe` en el PATH)?
+
+    Funcion aparte, como `hay_osascript`, para que los tests la FIJEN: el CI no tiene wt.exe y una
+    maquina WSL si, y un test que dependiera del sistema real pasaria en uno y fallaria en el otro.
+    """
+    return bool(os.environ.get("WSL_DISTRO_NAME")) and shutil.which("wt.exe") is not None
+
+
+# Busca en Windows Terminal la pestaña cuyo titulo es $env:CCL_TAB y la selecciona. El nombre viaja
+# por el entorno (WSLENV), nunca dentro del script: sale de tmux, o sea de fuera. UI Automation es la
+# unica via: `wt.exe focus-tab` solo acepta un indice y ccl no sabe cual es el de cada pty.
+ENFOCAR_PESTANA_WT = r"""
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'
+$A=[System.Windows.Automation.AutomationElement]
+$raiz=$A::RootElement
+$ventanas=$raiz.FindAll('Children',(New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty,'CASCADIA_HOSTING_WINDOW_CLASS')))
+$tipo=New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty,[System.Windows.Automation.ControlType]::TabItem)
+foreach($w in $ventanas){
+  foreach($t in $w.FindAll('Descendants',$tipo)){
+    if($t.Current.Name -eq $env:CCL_TAB){
+      $t.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+      [W.U]::SetForegroundWindow([System.IntPtr]$w.Current.NativeWindowHandle) | Out-Null
+      'ok'; exit
+    }
+  }
+}
+'no'
+"""
+
+
+# El salto corre en el hilo del panel: si powershell.exe o wt.exe se cuelgan (un arranque en frio de
+# PowerShell tarda 1-2 s, pero un Windows Terminal que no responde no vuelve nunca) el panel entero
+# se congela. Pasado el limite se da por fallado y se sigue: enfocar -> abrir una pestaña -> cliente.
+WT_TIMEOUT = 10
+
+
+def _titulo_wt(sesion):
+    return "ccl:" + sesion
+
+
+def _rotular_sesion(sesion):
+    """
+    Hace que los clientes de esa sesion pongan `ccl:<sesion>` de titulo a su pestaña. Sin titulos
+    distintos todas se llaman «Ubuntu» y no hay forma de saber cual tiene cada sesion. Solo toca
+    la sesion destino (opciones de sesion), no la configuracion global de tmux.
+    """
+    _tmux("set-option", "-t", sesion, "set-titles", "on")
+    _tmux("set-option", "-t", sesion, "set-titles-string", _titulo_wt(sesion))
+
+
+def _enfocar_pestana_wt(sesion):
+    """True si ya hay una pestaña de Windows Terminal con esa sesion y se ha traido al frente."""
+    script = base64.b64encode(ENFOCAR_PESTANA_WT.encode("utf-16-le")).decode()
+    env = dict(os.environ, CCL_TAB=_titulo_wt(sesion),
+               WSLENV=(os.environ.get("WSLENV", "") + ":CCL_TAB").lstrip(":"))
+    try:
+        res = subprocess.run(["powershell.exe", "-NoProfile", "-EncodedCommand", script],
+                             capture_output=True, text=True, errors="replace",
+                             stdin=subprocess.DEVNULL, env=env, timeout=WT_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return res.returncode == 0 and res.stdout.strip() == "ok"
+
+
+def _pestana_wt(sesion):
+    """
+    Abre una pestaña de Windows Terminal con `tmux attach` a esa sesion. True si wt.exe acepto.
+
+    Va como lista de argumentos, nunca por un shell: el nombre de la sesion sale de tmux, o sea
+    de fuera. wt.exe no devuelve hasta que la pestaña existe, asi que son unas decimas.
+    """
+    try:
+        res = subprocess.run(["wt.exe", "-w", "0", "new-tab", "wsl.exe", "-d",
+                              os.environ["WSL_DISTRO_NAME"], "--", "tmux", "attach", "-t", sesion],
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                             timeout=WT_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return res.returncode == 0
+
+
+def _sesion_tmux_propia():
+    """Nombre de la sesion de tmux en la que corre ccl, o None si corre fuera de tmux."""
+    pane = os.environ.get("TMUX_PANE")
+    if not (os.environ.get("TMUX") and pane):
+        return None
+    return (_tmux("display-message", "-p", "-t", pane, "#{session_name}") or "").strip() or None
+
+
+def _otra_pestana(row):
+    """
+    ¿El salto cambia una sesion de tmux que esta enganchada en OTRA pestaña del terminal?
+
+    Sin osascript no hay forma de traer esa pestaña al frente (Windows Terminal no expone que
+    pestaña tiene cada pty): el panel y la ventana cambian alli, pero hay que ir a mano.
+    """
+    return bool(row.get("tty_terminal")) and _sesion_tmux_propia() != row["tmux"][1]
 
 
 def get_tmux_map():
@@ -4677,7 +4836,82 @@ end run
 '''
 
 
+def _focus_sin_osascript(row, quiet):
+    """
+    El salto cuando no existe `osascript` (WSL): solo a sesiones de tmux, por `switch-client`.
+
+    specs/006, puntos 2 y 3. Hay tres casos y ninguno abre una pestaña (no hay con que):
+      · con cliente enganchado: `select-window` + `select-pane` y `switch-client -c <cliente>`. Si
+        ccl corre en ESE cliente, el salto se ve en el momento (el modo recomendado en WSL); si el
+        cliente esta en otra pestaña, cambia alli y ccl dice en que sesion de tmux esta.
+      · sin cliente y con ccl DENTRO de tmux: `switch-client -t <sesion>` sobre el cliente actual.
+        Nunca `tmux attach` desde dentro de tmux: anidaria una sesion dentro de otra.
+      · sin cliente y con ccl FUERA de tmux: imprime la orden `tmux attach`, no el `Errno 2`.
+    """
+    if not row.get("tmux"):
+        if not quiet:
+            print(t("fuera_de_tmux", num=row["num"], name=row["name"],
+                    tty=row["tty"] or t("proceso_muerto")), file=sys.stderr)
+            print(t("cwd", cwd=row["cwd"]), file=sys.stderr)
+        return 1
+    destino, sesion = row["tmux"]
+    _tmux("select-window", "-t", destino.rsplit(".", 1)[0])
+    _tmux("select-pane", "-t", destino)
+    # En WSL con Windows Terminal el salto es una PESTAÑA nueva con `tmux attach`: es lo unico que
+    # se ve, porque no se puede traer al frente la pestaña donde ya esta enganchada la sesion. Si
+    # el destino es la sesion de ccl no hace falta: el cliente actual ya la esta mostrando.
+    if hay_wt() and _sesion_tmux_propia() != sesion:
+        _rotular_sesion(sesion)
+        if row.get("tty_terminal") and _enfocar_pestana_wt(sesion):
+            if not quiet:
+                print(t("salto_tmux", name=row["name"], sesion=sesion))
+            return 0
+        if _pestana_wt(sesion):
+            if not quiet:
+                print(t("pestana_wt", name=row["name"], sesion=sesion))
+            return 0
+    cliente = row.get("tty_terminal")
+    # Dentro de tmux, el cliente que importa es el de QUIEN PULSO Enter: Windows Terminal no
+    # deja traer al frente la pestaña donde esta enganchada la sesion destino, y moverla alli
+    # no se ve ("le doy Enter y no me lleva"). Una sesion de tmux admite varios clientes.
+    propio = bool(os.environ.get("TMUX")) and _otra_pestana(row)
+    if cliente and not propio:
+        cambio = _tmux("switch-client", "-c", "/dev/" + cliente, "-t", sesion)
+    elif os.environ.get("TMUX"):
+        cambio = _tmux("switch-client", "-t", sesion)
+    else:
+        if not quiet:
+            print(t("adjuntar_a_mano", num=row["num"], name=row["name"],
+                    orden="tmux attach -t " + shlex.quote(sesion)), file=sys.stderr)
+        return 1
+    if cambio is None:
+        if not quiet:
+            print(t("no_se_pudo_enfocar", error="tmux switch-client"), file=sys.stderr)
+        return 1
+    if not quiet:
+        print(t("salto_tmux_otra_pestana" if (not propio and _otra_pestana(row)) else "salto_tmux",
+                name=row["name"], sesion=sesion))
+    return 0
+
+
+def aviso_de_foco(row):
+    """
+    El aviso del panel cuando `focus` no pudo enfocar. En Mac es el de siempre; sin osascript
+    dice POR QUE y que hacer (specs/006, decision 2): el ⚠ se queda, cambia el texto.
+    """
+    if hay_osascript():
+        return t("aviso_sin_iterm", name=row["name"])
+    if not row.get("tmux"):
+        return t("aviso_fuera_de_tmux", name=row["name"])
+    if not row.get("tty_terminal") and not os.environ.get("TMUX"):
+        return t("aviso_adjuntar", name=row["name"],
+                 orden="tmux attach -t " + shlex.quote(row["tmux"][1]))
+    return t("aviso_tmux_fallo", name=row["name"], sesion=row["tmux"][1])
+
+
 def focus(row, quiet=False):
+    if not hay_osascript():
+        return _focus_sin_osascript(row, quiet)
     if row.get("tmux"):
         destino, sesion = row["tmux"]
         # Seleccionar el panel SIEMPRE, este enganchada la sesion o no: si esta suelta, se
@@ -4734,8 +4968,12 @@ def abrir(row, exito):
     y si cada uno decidiera por su cuenta acabarian discrepando — ya paso con `try_focus`.
     """
     if row.get("recoverable"):
-        return (t("recuperando", name=row["name"]) if resume(row, quiet=True) == 0
-                else t("no_se_pudo_recuperar", name=row["name"]))
+        resultado = resume(row, quiet=True)
+        if resultado == 0:
+            return t("recuperando" if hay_osascript() else "recuperando_tmux", name=row["name"])
+        if resultado == ORDEN_IMPRESA:
+            return t("recuperar_a_mano", name=row["name"], orden=orden_reanudar(row))
+        return t("no_se_pudo_recuperar", name=row["name"])
     return try_focus(row, exito)
 
 
@@ -4752,9 +4990,13 @@ def try_focus(row, exito):
     las copias se tragaba el fallo sin avisar.
     """
     if focus(row, quiet=True) != 0:
-        return t("aviso_sin_iterm", name=row["name"])
+        return aviso_de_foco(row)
     if row.get("sessionId") and not row.get("recoverable"):
         recordar_space(row["sessionId"])
+    if not hay_osascript() and row.get("tmux"):
+        # sin osascript el texto de exito dice ADEMAS en que sesion de tmux quedo, que es lo unico que
+        # permite ir a mano cuando esta enganchada en otra pestaña
+        return exito + t("en_tmux", sesion=row["tmux"][1])
     return exito
 
 
@@ -4960,16 +5202,56 @@ def resume(row, quiet=False):
     interactivo que ya carga nvm, y una ruta de nvm fijada aqui caduca al actualizar Node.
     """
     orden = orden_reanudar(row)
-    if pestaña_nueva(orden, quiet, row.get("space")) != 0:
+    resultado = pestaña_nueva(orden, quiet, row.get("space"), cwd=row.get("cwd"))
+    if resultado == ORDEN_IMPRESA:
+        # sin osascript y fuera de tmux no hay donde abrirla: se imprime la orden para copiarla (specs/006)
+        if not quiet:
+            print(t("recuperar_a_mano", name=row["name"], orden=orden))
+        return ORDEN_IMPRESA
+    if resultado != 0:
         return 1
     if not quiet:
-        print(t("recuperada", name=row["name"], repo=row["repo"]))
+        print(t("recuperada" if hay_osascript() else "recuperada_tmux", name=row["name"], repo=row["repo"]))
     return 0
 
 
-def pestaña_nueva(orden, quiet=False, space=None):
+# `pestaña_nueva` devuelve esto, y no 0 ni 1, cuando no ha abierto nada pero quien llama debe ENSEÑAR la orden.
+ORDEN_IMPRESA = 2
+
+
+def _ventana_tmux(orden, quiet, cwd):
+    """
+    `pestaña_nueva` sin osascript (WSL, specs/006 punto 4): una ventana nueva de tmux con la orden escrita.
+
+    Dentro de tmux: `new-window -c <cwd>` y la orden con `send-keys -l`, mas un `Enter` aparte. Es el
+    equivalente del `write text` de iTerm: al salir de Claude queda un shell, como en Mac. La orden lleva una
+    ruta sacada del transcript, o sea de fuera: va como ARGUMENTO de `tmux` —`-l` la manda literal y `--`
+    corta las opciones—, nunca interpolada en un comando de shell propio, y conserva la capa de `shlex.quote`
+    que ya trae. Fuera de tmux no hay donde abrir nada: se devuelve `ORDEN_IMPRESA`.
+    """
+    if not os.environ.get("TMUX"):
+        return ORDEN_IMPRESA
+    abrir = ["new-window", "-P", "-F", "#{window_id}"] + (["-c", cwd] if cwd else [])
+    ventana = _tmux(*abrir)
+    if ventana is None:
+        if not quiet:
+            print(t("no_se_pudo_enfocar", error="tmux new-window"), file=sys.stderr)
+        return 1
+    objetivo = ["-t", ventana.strip()] if ventana.strip() else []
+    if (_tmux("send-keys", "-l", *objetivo, "--", orden) is None
+            or _tmux("send-keys", *objetivo, "Enter") is None):
+        if not quiet:
+            print(t("no_se_pudo_enfocar", error="tmux send-keys"), file=sys.stderr)
+        return 1
+    return 0
+
+
+def pestaña_nueva(orden, quiet=False, space=None, cwd=None):
     """
     Abre una pestaña de iTerm y ejecuta `orden`. La usan `resume()` y el attach de tmux.
+
+    Sin osascript (WSL) abre una ventana de tmux o, fuera de tmux, devuelve `ORDEN_IMPRESA`: ver
+    `_ventana_tmux`. `cwd` solo lo usa esa rama, para arrancar la ventana en el directorio.
 
     **`orden` entra por `argv`, nunca interpolada.** Lleva rutas que salen del transcript y
     nombres de sesion de tmux: texto de fuera dentro de un script que se ejecuta.
@@ -4978,6 +5260,8 @@ def pestaña_nueva(orden, quiet=False, space=None):
     de una pestaña. Las dos cosas son necesarias: una pestaña se añade a la ventana actual,
     que puede estar en otro escritorio, y entonces no habriamos vuelto a ninguna parte.
     """
+    if not hay_osascript():
+        return _ventana_tmux(orden, quiet, cwd)
     en_su_space = space is not None and ir_a_space(space)
     # Se escribe en la ventana/pestaña **que se acaba de crear**, capturandola en una
     # variable — nunca en "current session of current window".
@@ -5330,6 +5614,11 @@ def main():
         return 0
 
     if opts["restore"]:
+        if not hay_osascript():
+            # specs/006, decision 3: no intenta nada. Devolver cada sesion a su ventana, su pestaña y su
+            # escritorio solo tiene sentido en Mac; en WSL la recuperacion ya la cubre `--recent`.
+            print(t("restore_no_soportado"))
+            return 1
         # Va ANTES del "no hay sesiones": tras un reset lo normal es que no quede ninguna,
         # y ese es justamente el caso para el que existe.
         snapshot = cargar_snapshot()

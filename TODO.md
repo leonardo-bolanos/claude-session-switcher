@@ -19,6 +19,9 @@ the opposite of ccl's pitch.
 
 ## Support Windows
 
+**WSL already works** (specs/006): inside WSL, `ccl` is Linux, and the jump goes through tmux — see
+the README. This section is about **native Windows** (without WSL).
+
 **Status: it's a port, not a tweak.**
 
 It isn't that one piece is missing: the whole mechanism is. Worth knowing before you start.
