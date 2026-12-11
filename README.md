@@ -717,7 +717,13 @@ dependencies, no manual recording step, and it exposes none of your actual repos
   new tmux window (or prints the command to run when you're outside tmux).
 - **Keys on Linux/WSL depend on your terminal.** In Windows Terminal, `Alt-1…9` arrive as
   `Ctrl-A…Ctrl-I` (measured with `cat -v`), so `ccl` can't tell `Alt-3` from `Ctrl-C` — it quits.
-  Jump by typing the number and `Enter`, or run `ccl <n>`. In VS Code's integrated terminal,
+  The substitute for `Alt-N` is `ccl -w <n>` (the `n`th session in the WAITING queue, which is
+  what `Alt-N` counts too). To get the real `Alt-N` back without touching `Ctrl-C`, you can tell
+  Windows Terminal to send `ESC` + the digit, which `ccl` already reads as `Alt-N`: in its
+  `settings.json`, under `"actions"`, add one entry per digit —
+  `{ "command": { "action": "sendInput", "input": "\u001b3" }, "keys": "alt+3" }` for `Alt-3`.
+  *(Suggested, not measured yet: check it with `cat -v` before relying on it.)*
+  In VS Code's integrated terminal,
   `Ctrl-G`, `Ctrl-P` and `Ctrl-E` are taken by VS Code before `ccl` sees them (setting
   `terminal.integrated.sendKeybindingsToShell` hands them over). Arrows, `Enter`, `Esc`, `Tab`,
   `Ctrl-T/N/G/P/E` and the mouse work in Windows Terminal.

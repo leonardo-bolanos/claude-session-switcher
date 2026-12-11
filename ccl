@@ -1246,6 +1246,12 @@ foreach($w in $ventanas){
 """
 
 
+# El salto corre en el hilo del panel: si powershell.exe o wt.exe se cuelgan (un arranque en frio de
+# PowerShell tarda 1-2 s, pero un Windows Terminal que no responde no vuelve nunca) el panel entero
+# se congela. Pasado el limite se da por fallado y se sigue: enfocar -> abrir una pestaña -> cliente.
+WT_TIMEOUT = 10
+
+
 def _titulo_wt(sesion):
     return "ccl:" + sesion
 
@@ -1265,9 +1271,12 @@ def _enfocar_pestana_wt(sesion):
     script = base64.b64encode(ENFOCAR_PESTANA_WT.encode("utf-16-le")).decode()
     env = dict(os.environ, CCL_TAB=_titulo_wt(sesion),
                WSLENV=(os.environ.get("WSLENV", "") + ":CCL_TAB").lstrip(":"))
-    res = subprocess.run(["powershell.exe", "-NoProfile", "-EncodedCommand", script],
-                         capture_output=True, text=True, errors="replace",
-                         stdin=subprocess.DEVNULL, env=env)
+    try:
+        res = subprocess.run(["powershell.exe", "-NoProfile", "-EncodedCommand", script],
+                             capture_output=True, text=True, errors="replace",
+                             stdin=subprocess.DEVNULL, env=env, timeout=WT_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
     return res.returncode == 0 and res.stdout.strip() == "ok"
 
 
@@ -1278,9 +1287,13 @@ def _pestana_wt(sesion):
     Va como lista de argumentos, nunca por un shell: el nombre de la sesion sale de tmux, o sea
     de fuera. wt.exe no devuelve hasta que la pestaña existe, asi que son unas decimas.
     """
-    res = subprocess.run(["wt.exe", "-w", "0", "new-tab", "wsl.exe", "-d",
-                          os.environ["WSL_DISTRO_NAME"], "--", "tmux", "attach", "-t", sesion],
-                         capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    try:
+        res = subprocess.run(["wt.exe", "-w", "0", "new-tab", "wsl.exe", "-d",
+                              os.environ["WSL_DISTRO_NAME"], "--", "tmux", "attach", "-t", sesion],
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                             timeout=WT_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
     return res.returncode == 0
 
 

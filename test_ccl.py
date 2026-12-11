@@ -3286,6 +3286,32 @@ class TestSaltoSinOsascript(unittest.TestCase):
         self.assertEqual([a[0] for a in self.osascript], ["powershell.exe"])
         self.assertEqual(out.strip(), ccl.t("salto_tmux", name="nombre", sesion="trabajo"))
 
+    def test_powershell_y_wt_llevan_timeout(self):
+        """Si se cuelgan, el panel entero se congela: el salto corre en su hilo."""
+        os.environ["WSL_DISTRO_NAME"] = "Ubuntu"
+        timeouts = []
+        ccl.subprocess.run = lambda argv, **k: timeouts.append(k.get("timeout")) or type(
+            "R", (), {"returncode": 0, "stdout": "ok\n", "stderr": ""})()
+        ccl._enfocar_pestana_wt("trabajo")
+        ccl._pestana_wt("trabajo")
+        self.assertEqual(len(timeouts), 2)
+        self.assertTrue(all(isinstance(x, (int, float)) and x > 0 for x in timeouts), timeouts)
+
+    def test_con_windows_terminal_colgado_el_salto_sigue_y_no_revienta(self):
+        self._dentro_de_tmux()
+        self.propia = "otra"
+        ccl.hay_wt = lambda: True
+        os.environ["WSL_DISTRO_NAME"] = "Ubuntu"
+
+        def colgado(argv, **k):
+            raise ccl.subprocess.TimeoutExpired(argv, k.get("timeout", 0))
+        ccl.subprocess.run = colgado
+        self.assertFalse(ccl._enfocar_pestana_wt("trabajo"))
+        self.assertFalse(ccl._pestana_wt("trabajo"))
+        rc, _, _ = self._focus(self._fila(sesion="trabajo"))
+        self.assertEqual(rc, 0)
+        self.assertIn(("switch-client", "-t", "trabajo"), self.llamadas)
+
     def test_con_windows_terminal_a_su_propia_sesion_no_abre_pestaña(self):
         self._dentro_de_tmux()
         ccl.hay_wt = lambda: True

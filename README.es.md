@@ -728,7 +728,13 @@ Sin dependencias, sin paso de grabación manual, y no expone ninguno de tus repo
   una ventana nueva de tmux (o imprime la orden a ejecutar si estás fuera de tmux).
 - **Las teclas en Linux/WSL dependen de tu terminal.** En Windows Terminal, `Alt-1…9` llegan como
   `Ctrl-A…Ctrl-I` (medido con `cat -v`), así que `ccl` no distingue `Alt-3` de `Ctrl-C` — y sale.
-  Salta escribiendo el número y `Enter`, o con `ccl <n>`. En la terminal integrada de VS Code,
+  El sustituto de `Alt-N` es `ccl -w <n>` (la `n`-ésima sesión de la cola ESPERANDO, que es lo que
+  también cuenta `Alt-N`). Para recuperar el `Alt-N` de verdad sin tocar `Ctrl-C`, puedes decirle a
+  Windows Terminal que mande `ESC` + el dígito, que `ccl` ya lee como `Alt-N`: en su `settings.json`,
+  dentro de `"actions"`, añade una entrada por dígito —
+  `{ "command": { "action": "sendInput", "input": "\u001b3" }, "keys": "alt+3" }` para `Alt-3`.
+  *(Es una sugerencia, aún sin medir: compruébalo con `cat -v` antes de fiarte.)*
+  En la terminal integrada de VS Code,
   `Ctrl-G`, `Ctrl-P` y `Ctrl-E` los toma VS Code antes de que `ccl` los vea (el ajuste
   `terminal.integrated.sendKeybindingsToShell` se los entrega). Flechas, `Enter`, `Esc`, `Tab`,
   `Ctrl-T/N/G/P/E` y el ratón funcionan en Windows Terminal.
